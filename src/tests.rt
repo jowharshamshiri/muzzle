@@ -1,0 +1,782 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The answers, by section of the standard, and how much a question looks at.
+
+use crate::csp::{Csp, MAX_ANCESTORS, Verdict, Violation};
+use crate::inline::{Inline, usable_nonce};
+use crate::matching::paths_match;
+use crate::policy::{Disposition, Policy};
+use crate::request::{Destination, Request, report_url};
+use crate::steps::Steps;
+use slither::{Origin, Url};
+use tinseal::{Algorithm, Hash};
+
+/// `alert(1)`
+const ALERT: &str = "sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI=";
+
+#[partial]
+fn url(text: &str) -> Url {
+    match Url::parse(text) {
+        Ok(url) => url,
+        Err(_) => panic!("no URL: {}", text),
+    }
+}
+
+#[partial]
+fn origin(text: &str) -> Option<Origin> {
+    url(text).origin()
+}
+
+#[partial]
+fn csp(page: &str, policy: &str) -> Csp {
+    let mut csp = Csp::new(origin(page));
+    csp.add_header(policy.as_bytes(), Disposition::Enforce);
+    csp
+}
+
+/// What a page at https://example.com has with this policy.
+#[partial]
+fn enforced(policy: &str) -> Csp {
+    csp("https://example.com/", policy)
+}
+
+#[partial]
+fn policy_of(csp: &Csp, place: usize) -> &Policy {
+    match csp.policies().get(place) {
+        Some(policy) => policy,
+        None => panic!("no policy {}", place),
+    }
+}
+
+#[partial]
+fn violation_of(verdict: &Verdict, place: usize) -> &Violation {
+    match verdict.violations().get(place) {
+        Some(violation) => violation,
+        None => panic!("no violation {}", place),
+    }
+}
+
+#[partial]
+fn blocks(csp: &Csp, address: &str, destination: Destination) -> bool {
+    csp.check_request(&Request::new(&url(address), destination)).is_blocked()
+}
+
+/// Whether an image from `address` is allowed by `sources` on `page`.
+#[partial]
+fn is_allowed(page: &str, sources: &str, address: &str) -> bool {
+    !blocks(&csp(page, &format!("img-src {}", sources)), address, Destination::Image)
+}
+
+#[partial]
+fn check_all(page: &str, rows: &[(&str, &str, bool)]) {
+    for (sources, address, expected) in rows {
+        assert!(is_allowed(page, sources, address) == *expected, "{} for {} on {}", sources, address, page);
+    }
+}
+
+const SCRIPT: Inline<'static> = Inline::Script { nonce: None, parser_inserted: true };
+
+#[partial]
+fn refuses(policy: &str, what: Inline<'_>, source: &str) -> bool {
+    enforced(policy).check_inline(what, source).is_blocked()
+}
+
+// --- Reading (§2.2.1) ---
+
+#[partial]
+#[test]
+fn a_policy_is_read_into_directives() {
+    let csp = enforced(" Script-SRC 'self'\t https://a.test ;; script-src 'none'; img-src *  ;font-src");
+    assert!(csp.policies().len() == 1);
+    let policy = policy_of(&csp, 0);
+    assert!(policy.to_string() == "script-src 'self' https://a.test; img-src *; font-src");
+    assert!(policy.directives().len() == 3 && policy.directives().get(1).map(|it| it.name()) == Some("img-src"));
+    let Some(script) = policy.directive("SCRIPT-src") else { panic!("no script-src") };
+    let values: Vec<&str> = script.values().collect();
+    assert!(values.join(" ") == "'self' https://a.test");
+    assert!(policy.directive("style-src").is_none() && policy.directive("").is_none());
+    assert!(policy.is_from_header() && policy.disposition() == Disposition::Enforce);
+}
+
+#[partial]
+#[test]
+fn the_first_of_two_directives_counts() {
+    // Enough names that their order matters.
+    let csp = enforced("z 1; img-src a.test; b 2; Z 3; a 4; b 5; img-src b.test; a 6; c 7");
+    assert!(policy_of(&csp, 0).to_string() == "z 1; img-src a.test; b 2; a 4; c 7");
+    for (name, value) in [("a", "4"), ("b", "2"), ("c", "7"), ("z", "1"), ("img-src", "a.test")] {
+        let Some(directive) = policy_of(&csp, 0).directive(name) else { panic!("no {}", name) };
+        assert!(directive.name() == name && directive.values().next() == Some(value), "{}", name);
+    }
+    assert!(!blocks(&csp, "https://a.test/", Destination::Image) && blocks(&csp, "https://b.test/", Destination::Image));
+}
+
+#[partial]
+#[test]
+fn a_directive_that_is_not_ascii_is_dropped() {
+    let csp = enforced("script-src 'none'; img-src \u{a1}x 'none'; style\u{a0}-src 'none'; font-src\u{a0}'none'");
+    assert!(policy_of(&csp, 0).to_string() == "script-src 'none'");
+    let mut bytes = Csp::new(None);
+    bytes.add_header(b"img-src 'none' \xe9; font-src 'none'", Disposition::Enforce);
+    assert!(policy_of(&bytes, 0).to_string() == "font-src 'none'");
+    // A vertical tab is no space, and no letter of a source either.
+    assert!(!blocks(&enforced("img-src\x0b'none'"), "https://a.test/", Destination::Image));
+    for space in ["\t", "\n", "\x0c", "\r", " "] {
+        assert!(blocks(&enforced(&format!("img-src{}'none'", space)), "https://a.test/", Destination::Image));
+    }
+}
+
+#[partial]
+#[test]
+fn a_header_has_policies_between_commas_and_a_meta_element_has_one() {
+    let mut csp = Csp::new(None);
+    csp.add_header(b"img-src a.test, , ;, script-src b.test", Disposition::Enforce);
+    csp.add_header(b"", Disposition::Enforce);
+    csp.add_header(b"font-src 'none'", Disposition::Report);
+    assert!(csp.policies().len() == 3 && csp.has_header_policy());
+    assert!(policy_of(&csp, 1).to_string() == "script-src b.test" && policy_of(&csp, 2).disposition() == Disposition::Report);
+    let mut meta = Csp::new(None);
+    meta.add_meta("sandbox; Report-URI /r; frame-ancestors 'none'; report-to x; script-src a.test,b.test");
+    assert!(meta.policies().len() == 1 && !meta.has_header_policy() && !policy_of(&meta, 0).is_from_header());
+    assert!(policy_of(&meta, 0).to_string() == "report-to x; script-src a.test,b.test");
+    meta.add_meta("sandbox");
+    assert!(meta.policies().len() == 1);
+    assert!(policy_of(&csp, 0).directives().len() == 1);
+}
+
+#[partial]
+#[test]
+fn a_policy_that_says_nothing_allows_everything() {
+    for csp in [Csp::new(origin("https://example.com/")), enforced("nonsense"), enforced("img-src\u{a0}'none'")] {
+        assert!(!blocks(&csp, "http://evil.test/", Destination::Script));
+        assert!(!csp.check_inline(SCRIPT, "x").is_blocked() && !csp.check_eval("x").is_blocked() && !csp.check_wasm().is_blocked());
+        assert!(!csp.check_base(&url("http://evil.test/")).is_blocked() && !csp.check_ancestors(&[None]).is_blocked());
+        assert!(!csp.check_form(&Request::new(&url("http://evil.test/"), Destination::Other)).is_blocked());
+    }
+}
+
+#[partial]
+#[test]
+fn an_enforced_directive_is_found_by_name() {
+    let mut csp = enforced("img-src *; Upgrade-Insecure-Requests");
+    csp.add_header(b"sandbox", Disposition::Report);
+    assert!(csp.enforces("upgrade-insecure-requests") && csp.enforces("IMG-SRC") && !csp.enforces("sandbox") && !csp.enforces("font-src"));
+}
+
+#[partial]
+#[test]
+fn what_nobody_checks_and_what_means_nothing_is_told() {
+    let csp = enforced(
+        "script-src 'slef' 'self' https://a.test/?q a_b 'strict-dynamic' 'report-sha256' 'none' 'nonce-' 'nonce-a' 'sha256-?' 'sha1-ab' x..y;\
+         sandbox 'slef'; frame-ancestors 'nonce-a' 'self' *; img-src 'none'; report-to x",
+    );
+    let policy = policy_of(&csp, 0);
+    let ignored = |name: &str| -> String {
+        match policy.directive(name) {
+            Some(directive) => directive.ignored().join(" "),
+            None => String::from("no such directive"),
+        }
+    };
+    assert!(ignored("script-src") == "'slef' https://a.test/?q a_b 'none' 'nonce-' 'sha256-?' 'sha1-ab' x..y");
+    assert!(ignored("frame-ancestors") == "'nonce-a'");
+    assert!(ignored("sandbox") == "" && ignored("img-src") == "");
+    for directive in policy.directives() {
+        assert!(directive.is_checked() == (directive.name() != "sandbox" && directive.name() != "report-to"), "{}", directive.name());
+    }
+}
+
+// --- Addresses (§6.7.2.5 to §6.7.2.10) ---
+
+#[partial]
+#[test]
+fn schemes_match_themselves_and_safer_ones() {
+    check_all("https://example.com/", &[
+        ("https:", "https://a.test/", true), ("HTTPS:", "https://a.test/", true), ("https:", "http://a.test/", false),
+        ("http:", "https://a.test/", true), ("http:", "wss://a.test/", false), ("ws:", "wss://a.test/", true), ("ws:", "https://a.test/", true),
+        ("ws:", "http://a.test/", true), ("wss:", "https://a.test/", true), ("wss:", "http://a.test/", false), ("wss:", "ws://a.test/", false),
+        ("data:", "data:,x", true), ("data", "data:,x", false), ("blob:", "blob:https://example.com/1", true), ("a+b-c.1:", "a+b-c.1:x", true),
+        ("1a:", "https://a.test/", false), (":", "https://a.test/", false),
+    ]);
+}
+
+#[partial]
+#[test]
+fn a_star_matches_http_and_the_scheme_of_the_page() {
+    check_all("https://example.com/", &[
+        ("*", "http://a.test/", true), ("*", "https://192.0.2.1:8/", true), ("*", "data:,x", false), ("*", "blob:https://example.com/1", false),
+        ("*", "wss://a.test/", false), ("*", "ftp://a.test/", false), ("**", "http://a.test/", false),
+    ]);
+    check_all("ftp://example.com/", &[("*", "ftp://a.test/", true)]);
+}
+
+#[partial]
+#[test]
+fn self_is_the_page_s_origin_and_safer_ways_to_it() {
+    check_all("http://example.com/", &[
+        ("'self'", "http://example.com/x", true), ("'SELF'", "https://example.com/x", true), ("'self'", "wss://example.com/x", true),
+        ("'self'", "ws://example.com/x", true), ("'self'", "http://example.com:8080/", false), ("'self'", "https://example.com:8080/", false),
+        ("'self'", "http://a.example.com/", false), ("'self'", "blob:http://example.com/1", false), ("'self'x", "http://example.com/", false),
+        ("'self''self'", "http://example.com/", false), ("self", "http://example.com/", false), ("'self'", "data:,x", false),
+    ]);
+    check_all("https://example.com:8443/", &[
+        ("'self'", "https://example.com:8443/", true), ("'self'", "wss://example.com:8443/", true), ("'self'", "ws://example.com:8443/", false),
+        ("'self'", "http://example.com:8443/", false), ("'self'", "https://example.com/", false),
+    ]);
+    let mut opaque = Csp::new(None);
+    opaque.add_header(b"img-src 'self' example.com", Disposition::Enforce);
+    assert!(blocks(&opaque, "https://example.com/", Destination::Image) && blocks(&opaque, "data:,x", Destination::Image));
+}
+
+#[partial]
+#[test]
+fn hosts_match_whole_or_by_their_end() {
+    check_all("https://example.com/", &[
+        ("cdn.test", "https://cdn.test/", true), ("CDN.test", "https://cdn.test/", true), ("cdn.test", "https://a.cdn.test/", false),
+        ("*.cdn.test", "https://a.cdn.test/", true), ("*.cdn.test", "https://b.a.cdn.test/", true), ("*.cdn.test", "https://cdn.test/", false),
+        ("*.CDN.test", "https://a.cdn.test/", true), ("*.cdn.test", "https://acdn.test/", false), ("*.cdn.test", "https://t/", false),
+        ("a*.cdn.test", "https://ab.cdn.test/", false), ("*a.cdn.test", "https://ba.cdn.test/", false), ("*.", "https://a./", false),
+        ("cdn.test.", "https://cdn.test./", true), ("cdn.test", "https://cdn.test./", false), ("cdn.test..", "https://cdn.test../", false),
+        (".cdn.test", "https://.cdn.test/", false), ("a..b", "https://a..b/", false), ("a_b.test", "https://a_b.test/", false),
+        // Addresses are no domains.
+        ("192.0.2.1", "https://192.0.2.1/", false), ("https://*", "https://192.0.2.1/", false), ("https://*", "https://a.test/", true),
+        ("127.0.0.1", "https://127.0.0.1/", false), ("www1%2Ecdn.test", "https://www1.cdn.test/", false),
+        // Without a scheme, that of the page.
+        ("cdn.test", "http://cdn.test/", false), ("cdn.test", "ftp://cdn.test/", false), ("http://cdn.test", "https://cdn.test/", true),
+        ("https://cdn.test", "http://cdn.test/", false), ("1://cdn.test", "https://cdn.test/", false), ("//cdn.test", "https://cdn.test/", false),
+        ("cdn.test", "mailto:x", false), ("mailto://cdn.test", "mailto:x", false),
+    ]);
+    check_all("http://example.com/", &[("cdn.test", "http://cdn.test/", true), ("cdn.test", "https://cdn.test/", true)]);
+}
+
+#[partial]
+#[test]
+fn ports_match_by_number() {
+    check_all("https://example.com/", &[
+        ("https://cdn.test:443", "https://cdn.test/", true), ("https://cdn.test:0443", "https://cdn.test/", true),
+        ("https://cdn.test", "https://cdn.test:8443/", false), ("https://cdn.test:8443", "https://cdn.test:8443/", true),
+        ("https://cdn.test:8443", "https://cdn.test/", false), ("https://cdn.test:*", "https://cdn.test:8443/", true),
+        ("https://cdn.test:*", "https://cdn.test/", true), ("*:8443", "https://cdn.test:8443/", true), ("*:8443", "https://cdn.test/", false),
+        // 65536 more is another number, and so is one of any length.
+        ("https://cdn.test:73979", "https://cdn.test:8443/", false), ("https://cdn.test:4294975739", "https://cdn.test:8443/", false),
+        ("https://cdn.test:", "https://cdn.test/", false), ("https://cdn.test:4a", "https://cdn.test:4/", false),
+        // By the algorithm, though the list of changes in the standard says otherwise.
+        ("http://cdn.test:80", "https://cdn.test/", false), ("http://cdn.test:80", "http://cdn.test/", true),
+    ]);
+}
+
+#[partial]
+#[test]
+fn paths_match_by_pieces() {
+    let rows = [
+        ("", "/a", true), ("/", "", true), ("/", "/", true), ("/", "/a/b", true), ("/a", "/a", true), ("/a", "/a/", false), ("/a", "/ab", false),
+        ("/a", "/a/b", false), ("/a", "/", false), ("/a/", "/a/", true), ("/a/", "/a/b", true), ("/a/", "/a/b/c", true), ("/a/", "/a", false),
+        ("/a/", "/ab/", false), ("/a/b", "/a", false), ("/a/b/c", "/a/b", false), ("/a//", "/a/", false), ("/a//", "/a//b", true), ("//a", "//a", true),
+        // Decoded, each piece alone.
+        ("/%61", "/a", true), ("/a", "/%61", true), ("/%4a", "/%4A", true), ("/%2f", "/%2F", true), ("/a%2Fb", "/a/b", false),
+        ("/a/b", "/a%2Fb", false), ("/a%2F", "/a/", false), ("/a%2F", "/a%2Fb", false), ("/%", "/%25", true), ("/%4", "/%4", true),
+        ("/%zz", "/%zz", true), ("/%4/1", "/%4/1", true), ("/%25", "/%2525", false), ("/A", "/a", false),
+        // Longer than the address.
+        ("/abc", "/ab", false), ("/ab%63", "/ab", false),
+    ];
+    for (source, path, expected) in rows {
+        assert!(paths_match(source.as_bytes(), path.as_bytes(), &mut Steps::new()) == expected, "{} and {}", source, path);
+    }
+    check_all("https://example.com/", &[
+        ("https://cdn.test/js/", "https://cdn.test/js/app.js", true), ("https://cdn.test/js/", "https://cdn.test/css/a.css", false),
+        ("cdn.test/js", "https://cdn.test/js?q#f", true), ("cdn.test/js?q", "https://cdn.test/js?q", false),
+        ("cdn.test/a:b", "https://cdn.test/a:b", true), ("cdn.test:443/a:b", "https://cdn.test/a:b", true),
+    ]);
+}
+
+#[partial]
+#[test]
+fn none_matches_nothing_and_does_not_harm_others() {
+    check_all("https://example.com/", &[
+        ("", "https://cdn.test/", false), ("'none'", "https://cdn.test/", false), ("'NONE' cdn.test", "https://cdn.test/", true),
+        ("a.test cdn.test", "https://cdn.test/", true), ("a.test b.test", "https://cdn.test/", false),
+    ]);
+}
+
+// --- Requests (§4.1, §6.7.1, §6.8) ---
+
+#[partial]
+#[test]
+fn each_destination_has_its_directive() {
+    let a = url("https://a.test/");
+    let rows: [(Destination, &str, &[&str]); 23] = [
+        (Destination::Audio, "media-src", &["media-src"]), (Destination::Video, "media-src", &["media-src"]),
+        (Destination::Track, "media-src", &["media-src"]), (Destination::Font, "font-src", &["font-src"]),
+        (Destination::Image, "img-src", &["img-src"]), (Destination::Manifest, "manifest-src", &["manifest-src"]),
+        (Destination::Object, "object-src", &["object-src"]), (Destination::Embed, "object-src", &["object-src"]),
+        (Destination::Frame, "frame-src", &["frame-src", "child-src"]), (Destination::Iframe, "frame-src", &["frame-src", "child-src"]),
+        (Destination::Style, "style-src-elem", &["style-src-elem", "style-src"]),
+        (Destination::Script, "script-src-elem", &["script-src-elem", "script-src"]),
+        (Destination::Xslt, "script-src-elem", &["script-src-elem", "script-src"]),
+        (Destination::AudioWorklet, "script-src-elem", &["script-src-elem", "script-src"]),
+        (Destination::PaintWorklet, "script-src-elem", &["script-src-elem", "script-src"]),
+        (Destination::Worker, "worker-src", &["worker-src", "child-src", "script-src"]),
+        (Destination::SharedWorker, "worker-src", &["worker-src", "child-src", "script-src"]),
+        (Destination::ServiceWorker, "worker-src", &["worker-src", "child-src", "script-src"]),
+        (Destination::Json, "connect-src", &["connect-src"]), (Destination::Text, "connect-src", &["connect-src"]),
+        (Destination::WebIdentity, "connect-src", &["connect-src"]), (Destination::Other, "connect-src", &["connect-src"]),
+        (Destination::Report, "", &[]),
+    ];
+    let all = [
+        "child-src", "connect-src", "font-src", "frame-src", "img-src", "manifest-src", "media-src", "object-src", "script-src", "script-src-attr",
+        "script-src-elem", "style-src", "style-src-attr", "style-src-elem", "worker-src", "base-uri", "form-action", "frame-ancestors",
+    ];
+    for (destination, effective, heeded) in rows {
+        let request = Request::new(&a, destination);
+        for name in all {
+            let is_heeded = heeded.contains(&name);
+            // Alone, and against a default-src that says the opposite.
+            let verdict = enforced(&format!("{} 'none'", name)).check_request(&request);
+            assert!(verdict.is_blocked() == is_heeded, "{:?} by {}", destination, name);
+            if is_heeded {
+                assert!(verdict.violations().len() == 1 && violation_of(&verdict, 0).effective_directive() == effective);
+            }
+            assert!(!enforced(&format!("default-src *; {} *", name)).check_request(&request).is_blocked());
+            let over_default = enforced(&format!("default-src 'none'; {} *", name)).check_request(&request);
+            assert!(over_default.is_blocked() == (!is_heeded && destination != Destination::Report), "{:?} by {} over default-src", destination, name);
+        }
+        // Of two that can decide, the first does.
+        for i in 1..heeded.len() {
+            assert!(!enforced(&format!("{} 'none'; {} *", heeded[i], heeded[i - 1])).check_request(&request).is_blocked());
+            assert!(enforced(&format!("{} *; {} 'none'", heeded[i], heeded[i - 1])).check_request(&request).is_blocked());
+        }
+    }
+}
+
+#[partial]
+#[test]
+fn a_nonce_allows_scripts_and_styles_from_anywhere() {
+    let evil = url("https://evil.test/");
+    let nonced = |policy: &str, destination: Destination, nonce: &str| -> bool {
+        !enforced(policy).check_request(&Request::new(&evil, destination).nonce(nonce)).is_blocked()
+    };
+    assert!(nonced("script-src 'nonce-abc='", Destination::Script, "abc="));
+    assert!(nonced("script-src 'NONCE-abc' 'nonce-b' 'nonce-a'", Destination::Script, "b"));
+    assert!(!nonced("script-src 'nonce-abc'", Destination::Script, "ABC") && !nonced("script-src 'nonce-abc'", Destination::Script, "ab"));
+    assert!(!nonced("script-src 'nonce-abc'", Destination::Script, "") && !nonced("script-src 'nonce-'", Destination::Script, ""));
+    // Only letters of base64, and padding at the end.
+    for bad in ["a!", "=", "a===", "a=b"] {
+        assert!(!nonced(&format!("script-src 'nonce-{}'", bad), Destination::Script, bad), "{}", bad);
+    }
+    assert!(nonced("style-src 'nonce-a'", Destination::Style, "a") && nonced("default-src 'nonce-a'", Destination::Style, "a"));
+    assert!(nonced("default-src 'nonce-a'", Destination::Script, "a") && nonced("script-src 'nonce-a'", Destination::Worker, "a"));
+    // Not where an address alone decides.
+    assert!(!nonced("img-src 'nonce-a'", Destination::Image, "a") && !nonced("default-src 'nonce-a'", Destination::Worker, "a"));
+    assert!(!nonced("worker-src 'nonce-a'", Destination::Worker, "a") && !nonced("child-src 'nonce-a'", Destination::Worker, "a"));
+}
+
+#[partial]
+#[test]
+fn integrity_allows_a_script_if_all_its_hashes_are_listed() {
+    let evil = url("https://evil.test/");
+    let allows = |policy: &str, destination: Destination, integrity: &str| -> bool {
+        !enforced(policy).check_request(&Request::new(&evil, destination).integrity(integrity)).is_blocked()
+    };
+    let one = format!("script-src '{}'", ALERT);
+    let other = Hash::of(Algorithm::Sha512, b"x").to_string();
+    assert!(allows(&one, Destination::Script, ALERT));
+    assert!(!allows(&one, Destination::Script, &format!("{} {}", ALERT, other)) && !allows(&one, Destination::Script, &other));
+    assert!(allows(&format!("{} '{}'", one, other), Destination::Script, &format!("{} {}", other, ALERT)));
+    assert!(!allows(&one, Destination::Script, "") && !allows(&one, Destination::Script, "nonsense"));
+    // Letter for letter: base64url is another text here.
+    let url_safe = ALERT.replace("+", "-");
+    assert!(!allows(&one, Destination::Script, &url_safe) && allows(&format!("script-src '{}'", url_safe), Destination::Script, &url_safe));
+    // Both spellings side by side.
+    let both = format!("script-src '{}' '{}'", url_safe, ALERT);
+    assert!(allows(&both, Destination::Script, ALERT) && allows(&both, Destination::Script, &url_safe));
+    assert!(!allows(&format!("style-src '{}'", ALERT), Destination::Style, ALERT));
+}
+
+#[partial]
+#[test]
+fn strict_dynamic_trusts_what_scripts_insert() {
+    let a = url("https://a.test/");
+    let csp = enforced("script-src 'strict-dynamic' https://a.test 'nonce-n'");
+    let script = Request::new(&a, Destination::Script);
+    assert!(csp.check_request(&script).is_blocked() && !csp.check_request(&script.parser_inserted(false)).is_blocked());
+    assert!(!csp.check_request(&script.nonce("n")).is_blocked());
+    // An XSLT style sheet is a script here.
+    assert!(csp.check_request(&Request::new(&a, Destination::Xslt)).is_blocked());
+    let style = Request::new(&a, Destination::Style);
+    assert!(!enforced("style-src 'strict-dynamic' https://a.test").check_request(&style).is_blocked());
+    assert!(enforced("style-src 'strict-dynamic'").check_request(&style.parser_inserted(false)).is_blocked());
+}
+
+#[partial]
+#[test]
+fn after_a_redirect_paths_do_not_count_and_the_first_address_is_told() {
+    let (first, second) = (url("https://u:p@a.test/x?q#f"), url("https://b.test/secret"));
+    let csp = enforced("img-src https://a.test/x https://b.test/public");
+    let request = Request::new(&first, Destination::Image);
+    assert!(!csp.check_request(&request).is_blocked() && csp.check_request(&Request::new(&second, Destination::Image)).is_blocked());
+    assert!(!csp.check_request(&request.redirected_to(&second)).is_blocked());
+    assert!(csp.check_request(&request.redirected_to(&url("https://c.test/public"))).is_blocked());
+    assert!(request.redirected_to(&second).blocked_uri() == "https://a.test/x?q");
+    // The address of the answer is what counts for it.
+    assert!(csp.check_response(&request, &second).is_blocked() && !csp.check_response(&request.redirected_to(&second), &second).is_blocked());
+}
+
+#[partial]
+#[test]
+fn an_address_is_told_without_its_secrets() {
+    for (given, told) in [
+        ("https://u:p@a.test:8/x?q=1#f", "https://a.test:8/x?q=1"), ("http://u@a.test/", "http://a.test/"), ("http://:p@a.test/", "http://a.test/"),
+        ("data:text/plain,secret", "data"), ("blob:https://a.test/1", "blob"), ("wss://a.test/x", "wss"),
+    ] {
+        assert!(report_url(&url(given)) == told, "{}", given);
+    }
+}
+
+#[partial]
+#[test]
+fn report_only_policies_tell_and_do_not_block() {
+    let mut csp = enforced("script-src 'none', img-src b.test");
+    csp.add_header(b"img-src 'none', script-src *, img-src c.test", Disposition::Report);
+    let a = url("https://a.test/");
+    let image = Request::new(&a, Destination::Image);
+    let places = |verdict: &Verdict| -> Vec<usize> { verdict.violations().iter().map(|it| it.policy()).collect() };
+    let enforced = csp.check_request(&image);
+    assert!(enforced.is_blocked() && places(&enforced) == [1] && violation_of(&enforced, 0).disposition() == Disposition::Enforce);
+    let reported = csp.report_request(&image);
+    assert!(!reported.is_blocked() && places(&reported) == [2, 4] && violation_of(&reported, 1).disposition() == Disposition::Report);
+    assert!(places(&csp.check_response(&image, &a)) == [1, 2, 4]);
+    // The places stay, in a clone too.
+    let mut clone = csp.clone();
+    clone.add_meta("img-src 'none'");
+    assert!(places(&clone.check_response(&image, &a)) == [1, 2, 4, 5] && policy_of(&clone, 4).to_string() == "img-src c.test");
+    assert!(clone.check_request(&image).into_violations().len() == 2);
+}
+
+// --- Inline (§4.2.3, §6.7.3) ---
+
+#[partial]
+#[test]
+fn unsafe_inline_counts_unless_something_stricter_is_there() {
+    assert!(!refuses("script-src 'unsafe-inline'", SCRIPT, "x") && !refuses("script-src 'UNSAFE-inline' a.test", SCRIPT, "x"));
+    assert!(refuses("script-src a.test", SCRIPT, "x") && refuses("script-src 'unsafe-inline'X", SCRIPT, "x"));
+    assert!(refuses("script-src 'unsafe-inline' 'nonce-a'", SCRIPT, "x") && refuses("script-src 'unsafe-inline' 'sha512-ab'", SCRIPT, "x"));
+    for what in [SCRIPT, Inline::ScriptAttribute, Inline::JavascriptUrl] {
+        assert!(refuses("default-src 'unsafe-inline' 'strict-dynamic'", what, "x"));
+    }
+    for what in [Inline::Style { nonce: None }, Inline::StyleAttribute] {
+        assert!(!refuses("default-src 'unsafe-inline' 'strict-dynamic'", what, "x") && refuses("default-src 'unsafe-inline' 'nonce-a'", what, "x"));
+    }
+}
+
+#[partial]
+#[test]
+fn each_inline_thing_has_its_directive() {
+    let rows = [
+        (SCRIPT, "script-src-elem", "script-src"), (Inline::JavascriptUrl, "script-src-elem", "script-src"),
+        (Inline::ScriptAttribute, "script-src-attr", "script-src"), (Inline::Style { nonce: None }, "style-src-elem", "style-src"),
+        (Inline::StyleAttribute, "style-src-attr", "style-src"),
+    ];
+    for (what, own, general) in rows {
+        for name in ["script-src-elem", "script-src-attr", "script-src", "style-src-elem", "style-src-attr", "style-src", "default-src", "img-src"] {
+            let is_heeded = name == own || name == general || name == "default-src";
+            assert!(refuses(&format!("{} 'none'", name), what, "x") == is_heeded, "{:?} by {}", what, name);
+        }
+        assert!(!refuses(&format!("{} 'unsafe-inline'; {} 'none'", own, general), what, "x"));
+        assert!(refuses(&format!("{} 'none'; default-src 'unsafe-inline'", general), what, "x"));
+        let verdict = enforced("default-src 'none'").check_inline(what, "x");
+        assert!(verdict.violations().len() == 1 && violation_of(&verdict, 0).effective_directive() == own);
+    }
+}
+
+#[partial]
+#[test]
+fn nonces_and_strict_dynamic_count_for_elements() {
+    let policy = "default-src 'nonce-n' 'unsafe-hashes'";
+    let script = |nonce: Option<&'static str>, parser_inserted: bool| -> Inline<'static> { Inline::Script { nonce, parser_inserted } };
+    assert!(!refuses(policy, script(Some("n"), true), "x") && !refuses(policy, Inline::Style { nonce: Some("n") }, "x"));
+    assert!(refuses(policy, script(Some("m"), true), "x") && refuses(policy, script(Some(""), true), "x"));
+    assert!(refuses(policy, script(None, false), "x") && refuses(policy, Inline::ScriptAttribute, "x"));
+    let dynamic = "default-src 'strict-dynamic' 'unsafe-hashes'";
+    assert!(!refuses(dynamic, script(None, false), "x") && refuses(dynamic, script(None, true), "x"));
+    assert!(refuses(dynamic, Inline::Style { nonce: None }, "x") && refuses(dynamic, Inline::ScriptAttribute, "x"));
+}
+
+#[partial]
+#[test]
+fn hashes_are_of_the_text() {
+    let url_safe = ALERT.replace("+", "-");
+    for hash in [ALERT, url_safe.as_str()] {
+        let policy = format!("script-src '{}' 'sha384-ab' 'sha256-AA' 'sha256-zz'", hash);
+        assert!(!refuses(&policy, SCRIPT, "alert(1)") && refuses(&policy, SCRIPT, "alert(2)"));
+        // Attributes and addresses need a keyword more.
+        assert!(refuses(&policy, Inline::ScriptAttribute, "alert(1)") && refuses(&policy, Inline::JavascriptUrl, "alert(1)"));
+        let unsafe_hashes = format!("{} 'unsafe-HASHES'", policy);
+        assert!(!refuses(&unsafe_hashes, Inline::ScriptAttribute, "alert(1)") && !refuses(&unsafe_hashes, Inline::JavascriptUrl, "alert(1)"));
+        assert!(refuses(&unsafe_hashes, Inline::ScriptAttribute, "alert(2)"));
+    }
+    for algorithm in [Algorithm::Sha256, Algorithm::Sha384, Algorithm::Sha512] {
+        let source = "p { content: '\u{e9}\u{1f600}' }";
+        let hash = Hash::of(algorithm, source.as_bytes()).to_string();
+        assert!(!refuses(&format!("style-src '{}'", hash), Inline::Style { nonce: None }, source), "{}", hash);
+let Some((name, digest)) = hash.split_once('-') else { panic!("no hash: {}", hash) };
+        let shouted = format!("style-src '{}-{}'", name.to_ascii_uppercase(), digest);
+        assert!(!refuses(&shouted, Inline::Style { nonce: None }, source), "{}", shouted);
+        // Without its padding, or with another algorithm's name, it is another.
+        if hash.ends_with("=") {
+            assert!(refuses(&format!("style-src '{}'", hash.trim_end_matches('=')), Inline::Style { nonce: None }, source));
+        }
+    }
+}
+
+#[partial]
+#[test]
+fn a_nonce_does_not_count_where_markup_was_left_open() {
+    let clean = [("src", "a.js"), ("title", "a < script, <scrip")];
+    assert!(usable_nonce(Some("n"), &clean, false) == Some("n") && usable_nonce(Some("n"), &[], false) == Some("n"));
+    assert!(usable_nonce(Some("n"), &clean, true).is_none() && usable_nonce(None, &clean, false).is_none());
+    for word in ["<script", "<SCRIPT src=x", "a<Style", "<<link"] {
+        assert!(usable_nonce(Some("n"), &[("src", "a.js"), ("title", word)], false).is_none(), "{}", word);
+        assert!(usable_nonce(Some("n"), &[(word, "")], false).is_none(), "{}", word);
+    }
+}
+
+#[partial]
+#[test]
+fn a_sample_is_given_where_the_deciding_directive_asks() {
+    let sample = |policy: &str, source: &str| -> String {
+        let verdict = enforced(policy).check_inline(SCRIPT, source);
+        assert!(verdict.violations().len() == 1);
+        violation_of(&verdict, 0).sample().to_owned()
+    };
+    let long = "0123456789012345678901234567890123456789x";
+    assert!(sample("script-src 'report-sample'", "alert(1)") == "alert(1)" && sample("script-src 'report-sample'", long) == &long[..40]);
+    assert!(sample("script-src 'self'", "x") == "" && sample("default-src 'report-sample'; script-src 'self'", "x") == "");
+    assert!(sample("default-src 'REPORT-sample'", "x") == "x");
+    // 39 units and a character of two: that one stays out whole.
+    let pair = format!("{}\u{1f600}", &long[..39]);
+    assert!(sample("script-src 'report-sample'", &pair) == &long[..39]);
+    assert!(sample("script-src 'report-sample'", &format!("{}\u{1f600}x", &long[..38])) == format!("{}\u{1f600}", &long[..38]));
+    // 40 characters of two bytes each are 40 units.
+    assert!(sample("script-src 'report-sample'", &"\u{e9}".repeat(50)) == "\u{e9}".repeat(40));
+    let address = enforced("script-src 'report-sample'").check_inline(Inline::JavascriptUrl, "javascript:x");
+    assert!(violation_of(&address, 0).sample() == "javascript:x");
+}
+
+// --- Code, base, forms, frames ---
+
+#[partial]
+#[test]
+fn compiling_asks_script_src_or_default_src() {
+    let rows = [
+        ("script-src 'self'", true, true), ("script-src 'unsafe-eval'", false, false), ("script-src 'wasm-unsafe-eval'", true, false),
+        ("default-src 'self'", true, true), ("default-src 'unsafe-eval'; script-src 'self'", true, true), ("script-src 'unsafe-eval'X", true, true),
+        ("default-src 'none'; script-src 'unsafe-EVAL'", false, false), ("img-src 'none'", false, false), ("script-src-elem 'none'", false, false),
+        ("script-src 'trusted-types-eval'", true, true),
+    ];
+    for (policy, code, wasm) in rows {
+        let csp = enforced(policy);
+        assert!(csp.check_eval("1").is_blocked() == code && csp.check_wasm().is_blocked() == wasm, "{}", policy);
+    }
+    let verdict = enforced("default-src 'report-sample'").check_eval("1+1");
+    assert!(violation_of(&verdict, 0).effective_directive() == "script-src" && violation_of(&verdict, 0).sample() == "1+1");
+    assert!(violation_of(&enforced("default-src 'report-sample'").check_wasm(), 0).sample() == "");
+}
+
+#[partial]
+#[test]
+fn a_base_is_asked_up_to_the_first_policy_that_blocks() {
+    let mut csp = Csp::new(origin("https://example.com/"));
+    csp.add_header(b"base-uri 'none'", Disposition::Report);
+    csp.add_header(b"base-uri 'self', default-src 'none'", Disposition::Enforce);
+    csp.add_header(b"base-uri 'none'", Disposition::Report);
+    let verdict = csp.check_base(&url("https://other.test/"));
+    assert!(verdict.is_blocked() && verdict.violations().len() == 2);
+    assert!(violation_of(&verdict, 1).policy() == 1 && violation_of(&verdict, 1).effective_directive() == "base-uri");
+    let verdict = csp.check_base(&url("https://example.com/dir/"));
+    assert!(!verdict.is_blocked() && verdict.violations().len() == 2 && violation_of(&verdict, 1).policy() == 3);
+    assert!(enforced("base-uri https://a.test/x").check_base(&url("https://a.test/y")).is_blocked());
+}
+
+#[partial]
+#[test]
+fn a_form_goes_where_form_action_says() {
+    let (post, other) = (url("https://forms.test/post"), url("https://other.test/post"));
+    let csp = enforced("form-action https://forms.test/post https://other.test/x; default-src 'none', form-action *");
+    let request = Request::new(&post, Destination::Other);
+    assert!(!csp.check_form(&request).is_blocked());
+    let verdict = csp.check_form(&Request::new(&other, Destination::Other));
+    assert!(verdict.is_blocked() && verdict.violations().len() == 1 && violation_of(&verdict, 0).effective_directive() == "form-action");
+    assert!(!csp.check_form(&request.redirected_to(&other)).is_blocked());
+    assert!(!enforced("default-src 'none'").check_form(&request).is_blocked());
+}
+
+#[partial]
+#[test]
+fn a_frame_needs_all_its_ancestors_allowed() {
+    let (a, b) = (origin("https://a.test/"), origin("https://b.test:8/"));
+    let own = origin("https://example.com/");
+    let allows = |policy: &str, ancestors: &[Option<Origin>]| -> bool { !enforced(policy).check_ancestors(ancestors).is_blocked() };
+    assert!(allows("frame-ancestors 'none'", &[]) && !allows("frame-ancestors 'none'", &[a.clone()]) && !allows("frame-ancestors", &[a.clone()]));
+    assert!(allows("frame-ancestors 'self'", &[own.clone(), own.clone()]) && !allows("frame-ancestors 'self'", &[own.clone(), a.clone()]));
+    assert!(allows("frame-ancestors a.test b.test:8", &[a.clone(), b.clone()]) && !allows("frame-ancestors a.test", &[a.clone(), b.clone()]));
+    assert!(!allows("frame-ancestors b.test:8", &[a.clone(), b.clone()]) && allows("frame-ancestors *", &[a.clone(), b.clone()]));
+    // An opaque origin matches nothing, and an origin has no path.
+    assert!(!allows("frame-ancestors *", &[None]) && !allows("frame-ancestors a.test/x", &[a.clone()]) && allows("frame-ancestors a.test/", &[a.clone()]));
+    // default-src has no say.
+    assert!(allows("default-src 'none'", &[a.clone()]));
+    let mut monitored = Csp::new(own.clone());
+    monitored.add_header(b"frame-ancestors 'none', frame-ancestors *", Disposition::Report);
+    let verdict = monitored.check_ancestors(&[a.clone()]);
+    assert!(!verdict.is_blocked() && verdict.violations().len() == 1 && violation_of(&verdict, 0).effective_directive() == "frame-ancestors");
+    let mut many: Vec<Option<Origin>> = Vec::new();
+    for _ in 0..MAX_ANCESTORS {
+        many.push(a.clone());
+    }
+    assert!(allows("frame-ancestors *", &many));
+    many.push(a);
+    assert!(!allows("frame-ancestors *", &many) && allows("img-src 'none'", &many));
+}
+
+// --- How much is looked at ---
+
+#[partial]
+fn times(count: usize, each: u64) -> u64 {
+    (count as u64).saturating_mul(each)
+}
+
+/// `count` times a space and `parts`, with the number of the time between two of them.
+#[partial]
+fn many(count: usize, parts: &[&str]) -> String {
+    let mut out = String::new();
+    for i in 0..count {
+        out.push(' ');
+        let number = i.to_string();
+        out.push_str(&parts.join(&number));
+    }
+    out
+}
+
+#[partial]
+fn steps_inline(csp: &Csp, what: Inline<'_>, source: &str) -> u64 {
+    let mut steps = Steps::new();
+    csp.ask_inline(what, source, &mut steps);
+    steps.taken()
+}
+
+#[partial]
+fn steps_request(csp: &Csp, request: &Request<'_>) -> u64 {
+    let mut steps = Steps::new();
+    csp.ask_address(request, request.url, None, &mut steps);
+    steps.taken()
+}
+
+#[partial]
+#[test]
+fn a_page_without_policies_costs_nothing() {
+    let text = "x".repeat(100_000);
+    let a = url("https://a.test/");
+    let empty = Csp::new(None);
+    assert!(steps_inline(&empty, SCRIPT, &text) == 0 && steps_request(&empty, &Request::new(&a, Destination::Script).integrity(&text)) == 0);
+    // Nothing that is asked for reads the text, unless there is a hash that could allow it.
+    for policy in ["img-src 'none'", "script-src 'self'", "script-src 'nonce-a'", "script-src 'unsafe-inline'", "script-src 'unsafe-hashes'"] {
+        assert!(steps_inline(&enforced(policy), SCRIPT, &text) < 200, "{}", policy);
+    }
+    assert!(steps_inline(&enforced("script-src 'sha256-ab'"), Inline::ScriptAttribute, &text) < 200);
+    assert!(steps_inline(&enforced("style-src 'sha256-ab'; script-src 'self'"), SCRIPT, &text) < 200);
+}
+
+#[partial]
+#[test]
+fn a_text_is_hashed_once_for_an_algorithm() {
+    let text = "x".repeat(100_000);
+    for count in [1_000, 10_000] {
+        let hashes = many(count, &["'sha256-", "' 'sha512-", "'"]);
+        let taken = steps_inline(&enforced(&format!("script-src{}", hashes)), SCRIPT, &text);
+        assert!(taken >= 200_000 && taken < 201_000, "{} for {}", taken, count);
+        // And once for all policies.
+        let policies = many(count, &["script-src 'sha256-ab',"]);
+        let taken = steps_inline(&enforced(&policies), SCRIPT, &text);
+        assert!(taken >= 100_000 && taken < times(count, 100).saturating_add(100_000), "{} for {} policies", taken, count);
+    }
+}
+
+#[partial]
+#[test]
+fn nonces_and_hashes_are_searched_and_not_read_through() {
+    let a = url("https://a.test/");
+    for count in [1_000, 10_000] {
+        // Long nonces that differ at the end alone: a comparison is as long as they are, and there are some 14 of them at most.
+        let same = "n".repeat(100);
+        let nonce_start = format!("'nonce-{}", same);
+        let hash_start = format!("sha256-{}", "h".repeat(40));
+        let quoted_start = format!("'{}", hash_start);
+        let nonces = enforced(&format!("script-src{}", many(count, &[nonce_start.as_str(), "'"])));
+        let nonce = format!("{}{}", same, count.saturating_sub(1));
+        let what = Inline::Script { nonce: Some(&nonce), parser_inserted: true };
+        assert!(!nonces.check_inline(what, "x").is_blocked());
+        assert!(steps_inline(&nonces, what, "x") < 16 * 110);
+        let absent = format!("{}x", same);
+        assert!(steps_inline(&nonces, Inline::Script { nonce: Some(&absent), parser_inserted: true }, "x") < 16 * 110);
+        assert!(steps_request(&nonces, &Request::new(&a, Destination::Script).nonce(&nonce)) < 16 * 110);
+        // As many hashes in the integrity metadata as in the list.
+        let hashes = many(count, &[hash_start.as_str(), ""]);
+        let listed = enforced(&format!("script-src{}", many(count, &[quoted_start.as_str(), "'"])));
+        let request = Request::new(&a, Destination::Script).integrity(&hashes);
+        assert!(!listed.check_request(&request).is_blocked());
+        assert!(steps_request(&listed, &request) < times(count, 16 * 50));
+    }
+}
+
+#[partial]
+#[test]
+fn integrity_is_not_read_again_for_each_policy() {
+    let a = url("https://a.test/");
+    for count in [1_000, 10_000] {
+        let policies = enforced(&many(count, &["script-src 'sha256-0' a,"]));
+        // As many hashes, all different or all the same.
+        for hashes in [many(count, &["sha256-", ""]), many(count, &["sha256-0"])] {
+            let request = Request::new(&a, Destination::Script).integrity(&hashes);
+            let taken = steps_request(&policies, &request);
+            assert!(taken < times(count, 100), "{} for {}", taken, count);
+        }
+        let same = many(count, &["sha256-0"]);
+        assert!(!policies.check_request(&Request::new(&a, Destination::Script).integrity(&same)).is_blocked());
+    }
+}
+
+#[partial]
+#[test]
+fn a_question_looks_at_each_source_once() {
+    let long = url(&format!("https://{}.test/{}", "h".repeat(50_000), "%61/".repeat(50_000)));
+    for count in [1_000, 10_000] {
+        let sources: [&[&str]; 6] =
+            [&["https://a", ".test/x"], &["'self'"], &["https://*/a/a/b"], &["*.test/%61/a/a/"], &["data:"], &["'nonce-abcdefgh'"]];
+        for source in sources {
+            let list = many(count, source);
+            let csp = enforced(&format!("img-src{}", list));
+            let taken = steps_request(&csp, &Request::new(&long, Destination::Image));
+            assert!(taken < times(list.len(), 3).saturating_add(50_100), "{} for {} of {}", taken, count, source.join("0"));
+        }
+    }
+    // The list of another directive is not looked at.
+    let other = enforced(&format!("font-src{}; img-src 'none'", many(10_000, &["a", ".test"])));
+    assert!(steps_request(&other, &Request::new(&url("https://a.test/"), Destination::Image)) < 100);
+}
+
+#[partial]
+fn read(policy: &str) -> Policy {
+    Policy::read(policy.as_bytes(), Disposition::Enforce, true)
+}
+
+#[partial]
+#[test]
+fn names_are_found_among_many() {
+    let policy = read(&many(10_000, &["n", " v", "; n", " again;"]));
+    assert!(policy.directives().len() == 10_000);
+    for i in [0, 1, 4_999, 5_000, 9_999] {
+        let Some(directive) = policy.directive(&format!("N{}", i)) else { panic!("no {}", i) };
+        assert!(directive.values().collect::<Vec<&str>>().join(" ") == format!("v{}", i));
+    }
+    let mut steps = Steps::new();
+    assert!(policy.entry("nope", &mut steps).is_none() && steps.taken() < 16 * 6);
+}

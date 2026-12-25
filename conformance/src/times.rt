@@ -1,0 +1,132 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Times inputs that are hard, at 100 kB and at 1 MB: where the square of the length counts, the second takes a hundred times as long.
+
+use muzzle::{Csp, Destination, Disposition, Inline, Request};
+use slither::Url;
+use std::time::Instant;
+
+/// The most that any input of 1 MB may take, in milliseconds, to be read and asked.
+const MOST: f64 = 1000.0;
+
+/// `head`, and then what `piece` makes of 0, 1, 2 and so on, up to `size` bytes.
+fn filled(size: usize, head: &str, piece: impl Fn(usize) -> String) -> String {
+    let mut out = String::from(head);
+    let mut i = 0;
+    while out.len() < size {
+        out.push_str(&piece(i));
+        i += 1;
+    }
+    out
+}
+
+struct Input {
+    name: &'static str,
+    policy: String,
+    address: String,
+    nonce: String,
+    integrity: String,
+    text: String,
+}
+
+fn inputs(size: usize) -> Vec<Input> {
+    let input = |name: &'static str, policy: String| Input {
+        name, policy, address: String::from("https://a.test/x"), nonce: String::new(), integrity: String::new(), text: String::from("x"),
+    };
+    let half = size / 2;
+    let long = "n".repeat(1000);
+    vec![
+        input("directives of many names", filled(size, "", |i| format!("a{i};"))),
+        input("one directive again and again", filled(size, "", |_| String::from("script-src a;"))),
+        input("policies of one letter", filled(size, "", |_| String::from("a,"))),
+        input("policies that all block", filled(size, "", |_| String::from("script-src;,"))),
+        input("`;`", ";".repeat(size)),
+        input("spaces", " ".repeat(size)),
+        input("words of one letter", filled(size, "script-src", |_| String::from(" a"))),
+        input("one long word", filled(size, "script-src ", |_| String::from("a"))),
+        input("a word of dots", filled(size, "script-src ", |_| String::from("a."))),
+        input("`'`", filled(size, "script-src ", |_| String::from("'"))),
+        Input { address: format!("https://a.test/{}", "%61/".repeat(half / 4)), ..input("paths and a long path", filled(half, "script-src", |_| String::from(" *.test/a/a/"))) },
+        Input { address: format!("https://a.test/{}", "a".repeat(half)), ..input("one source as long as the path", format!("script-src a.test/{}b", "a".repeat(half))) },
+        Input { address: format!("https://{}.test/", "h".repeat(half)), ..input("`'self'` and a long host", filled(half, "script-src", |_| String::from(" 'self'"))) },
+        Input { address: format!("https://{}.test/", "h.".repeat(half / 2)), ..input("wildcards and a long host", filled(half, "script-src", |_| String::from(" *.h.tesu"))) },
+        Input { nonce: format!("{long}x"), ..input("long nonces that differ at the end", filled(size, "script-src", |i| format!(" 'nonce-{long}{i}'"))) },
+        Input { nonce: "n".repeat(half), ..input("many nonces and a long one", filled(half, "script-src", |i| format!(" 'nonce-n{i}'"))) },
+        Input {
+            integrity: filled(half, "", |i| format!("sha256-h{i} ")), ..input("integrity of as many hashes as the list", filled(half, "script-src", |i| format!(" 'sha256-h{i}'")))
+        },
+        Input { integrity: filled(half, "", |_| String::from("sha256-h ")), ..input("integrity, and many policies", filled(half, "", |_| String::from("script-src 'sha256-h' a,"))) },
+        Input { text: "x".repeat(half), ..input("hashes and a long text", filled(half, "script-src", |i| format!(" 'sha256-h{i}' 'sha384-h{i}' 'sha512-h{i}'"))) },
+        Input { text: "x".repeat(half), ..input("a long text, and many policies with hashes", filled(half, "", |_| String::from("script-src 'sha512-h' 'sha256-h',"))) },
+        Input { text: "x".repeat(half), ..input("samples of a long text", filled(half, "", |_| String::from("script-src 'report-sample',"))) },
+        input("one hash written in all ways", filled(size, "script-src", |i| {
+            let digits: String = (0..40).map(|bit| if i >> (bit % 20) & 1 == 1 { '+' } else { '-' }).collect();
+            format!(" 'sha256-{digits}'")
+        })),
+    ]
+}
+
+fn time(input: &Input) -> f64 {
+    let url = Url::parse(&input.address).unwrap();
+    let mut best = f64::MAX;
+    for _ in 0..3 {
+        let start = Instant::now();
+        let mut csp = Csp::new(Url::parse("https://b.test/").unwrap().origin());
+        csp.add_header(input.policy.as_bytes(), Disposition::Enforce);
+        let request = Request::new(&url, Destination::Script).nonce(&input.nonce).integrity(&input.integrity);
+        let mut count = csp.check_request(&request).violations().len() + csp.check_response(&request, &url).violations().len();
+        count += csp.check_inline(Inline::Script { nonce: Some(&input.nonce), parser_inserted: true }, &input.text).violations().len();
+        count += csp.check_eval(&input.text).violations().len() + csp.check_base(&url).violations().len();
+        std::hint::black_box(count);
+        best = best.min(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    best
+}
+
+/// Whether every input of 1 MB takes less than `MOST`, and not much more than ten times what one of 100 kB takes.
+pub fn are_short() -> bool {
+    let mut is_right = true;
+    for (small, large) in inputs(100_000).iter().zip(&inputs(1_000_000)) {
+        let (first, second) = (time(small), time(large));
+        // Under 5 ms the clock and the caches say more than the length.
+        let is_short = second < MOST && (second < 5.0 || second < first * 30.0);
+        is_right &= is_short;
+        println!("{} {first:>8.2} ms {second:>8.2} ms  {}", if is_short { "short" } else { "LONG " }, large.name);
+    }
+    is_right
+}
+
+/// The memory that the program has, in bytes.
+fn resident() -> usize {
+    let text = std::fs::read_to_string("/proc/self/statm").unwrap();
+    text.split(' ').nth(1).unwrap().parse::<usize>().unwrap() * 4096
+}
+
+fn kinds(size: usize) -> Vec<(&'static str, String)> {
+    vec![
+        ("a usual policy, repeated", filled(size, "", |i| format!("default-src 'self'; script-src 'nonce-{i}abcdefgh' 'strict-dynamic' https://cdn.example.com; img-src * data:,"))),
+        ("a list of hosts", filled(size, "script-src", |i| format!(" https://host{i}.example.com"))),
+        ("words of one letter", filled(size, "script-src", |_| String::from(" a"))),
+        ("short nonces", filled(size, "script-src", |i| format!(" 'nonce-{}'", i % 10))),
+        ("directives of short names", filled(size, "", |i| format!("{i:x};"))),
+        ("policies of one letter", filled(size, "", |_| String::from("a,"))),
+    ]
+}
+
+/// Prints what the policies of one kind take once they are read. It is run in a process of its own, where nothing else was freed.
+pub fn print_memory(kind: usize) {
+    let (name, policy) = &kinds(1_000_000)[kind];
+    let read = || {
+        let mut csp = Csp::new(None);
+        csp.add_header(policy.as_bytes(), Disposition::Enforce);
+        csp
+    };
+    // The first leaves behind what reading needs for a while, which those after it use again.
+    let first = read();
+    let before = resident();
+    let kept: Vec<Csp> = (0..8).map(|_| read()).collect();
+    let after = resident();
+    println!("{:>6.1} bytes for each byte of {name}", (after - before) as f64 / 8.0 / policy.len() as f64);
+    drop(std::hint::black_box((first, kept)));
+}

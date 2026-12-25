@@ -1,0 +1,464 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Policies: read once, so that a question has little left to look at.
+
+use crate::source::{self, Source};
+use crate::steps::Steps;
+use std::cmp::Ordering;
+use std::fmt::{self, Display, Formatter};
+use tinseal::Algorithm;
+
+/// Whether a policy is enforced or only monitored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disposition {
+    /// `Content-Security-Policy`: what it does not allow is blocked.
+    Enforce,
+    /// `Content-Security-Policy-Report-Only`: what it does not allow is told, and happens.
+    Report,
+}
+
+/// From one place up to another, in a policy's text or in one of its lists.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Span {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+/// One policy. Written, it is its directives as they were read, `name value; name value`, with the names in lowercase and without
+/// those that were dropped.
+#[derive(Clone, Debug, Drop)]
+pub struct Policy {
+    /// What `Display` writes. All is ASCII.
+    text: String,
+    entries: Vec<Entry>,
+    /// The places of `entries`, in the order of their names. No two have one name.
+    by_name: Vec<usize>,
+    /// The words of all values.
+    words: Vec<Span>,
+    /// The values of all nonces, those of one directive together and in the order of their bytes.
+    nonces: Vec<Span>,
+    /// All hashes, those of one directive together and in the order of `compare_hashes`.
+    hashes: Vec<HashWord>,
+    disposition: Disposition,
+    is_from_header: bool,
+}
+
+/// A directive.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Entry {
+    name: Span,
+    words: Span,
+    nonces: Span,
+    hashes: Span,
+    pub(crate) facts: Facts,
+}
+
+/// The keywords that a value has, and the algorithms of its hashes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Facts {
+    pub(crate) unsafe_inline: bool,
+    pub(crate) unsafe_eval: bool,
+    pub(crate) wasm_unsafe_eval: bool,
+    pub(crate) unsafe_hashes: bool,
+    pub(crate) strict_dynamic: bool,
+    pub(crate) report_sample: bool,
+    pub(crate) sha256: bool,
+    pub(crate) sha384: bool,
+    pub(crate) sha512: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HashWord {
+    algorithm: Algorithm,
+    value: Span,
+}
+
+impl Facts {
+    fn none() -> Facts {
+        Facts {
+            unsafe_inline: false, unsafe_eval: false, wasm_unsafe_eval: false, unsafe_hashes: false, strict_dynamic: false,
+            report_sample: false, sha256: false, sha384: false, sha512: false,
+        }
+    }
+}
+
+impl Entry {
+    pub(crate) fn has_nonce(&self) -> bool {
+        self.nonces.start < self.nonces.end
+    }
+
+    pub(crate) fn has_hash(&self) -> bool {
+        self.hash_count() > 0
+    }
+
+    pub(crate) fn hash_count(&self) -> usize {
+        self.hashes.end.saturating_sub(self.hashes.start)
+    }
+}
+
+/// The part of `text` that `span` names. Every span is made with the text that it is used on.
+fn cut(text: &str, span: Span) -> &str {
+    text.get(span.start..span.end).unwrap_or("")
+}
+
+fn is_space(byte: u8) -> bool {
+    matches!(byte, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
+}
+
+/// Whether a policy in a `meta` element loses this directive (HTML §4.2.5.3).
+fn is_for_headers(name: &str) -> bool {
+    name == "report-uri" || name == "frame-ancestors" || name == "sandbox"
+}
+
+/// The directives that the questions of [`Csp`](crate::Csp) depend on.
+const CHECKED: [&str; 19] = [
+    "base-uri", "child-src", "connect-src", "default-src", "font-src", "form-action", "frame-ancestors", "frame-src", "img-src", "manifest-src",
+    "media-src", "object-src", "script-src", "script-src-attr", "script-src-elem", "style-src", "style-src-attr", "style-src-elem", "worker-src",
+];
+
+impl Policy {
+    /// "Parse a serialized CSP" (§2.2.1).
+    pub(crate) fn read(text: &[u8], disposition: Disposition, is_from_header: bool) -> Policy {
+        // The directives that have a name, and the names in order, each with its directive's place.
+        let mut parts: Vec<&str> = Vec::new();
+        let mut names: Vec<(String, usize)> = Vec::new();
+        for part in text.split(|&byte| byte == b';') {
+            if !part.is_ascii() {
+                continue;
+            }
+            let Ok(part) = std::str::from_utf8(part) else { continue };
+            let Some(name) = part.split_ascii_whitespace().next() else { continue };
+            let name = name.to_ascii_lowercase();
+            if is_from_header || !is_for_headers(&name) {
+                names.push((name, parts.len()));
+                parts.push(part);
+            }
+        }
+        names.sort_unstable();
+        // Of two with one name the first counts, which the order has first.
+        let mut keeps: Vec<bool> = vec![false; parts.len()];
+        let mut last: Option<&str> = None;
+        for (name, place) in names.iter() {
+            if last != Some(name.as_str()) {
+                if let Some(keep) = keeps.get_mut(*place) {
+                    *keep = true;
+                }
+            }
+            last = Some(name.as_str());
+        }
+        let mut policy = Policy {
+            text: String::new(), entries: Vec::with_capacity(parts.len()), by_name: Vec::with_capacity(parts.len()), words: Vec::new(), nonces: Vec::new(), hashes: Vec::new(), disposition,
+            is_from_header,
+        };
+        // Where each directive went.
+        let mut places: Vec<Option<usize>> = Vec::new();
+        for (part, keep) in parts.iter().zip(keeps.iter()) {
+            if *keep {
+                places.push(Some(policy.entries.len()));
+                policy.push(part);
+            } else {
+                places.push(None);
+            }
+        }
+        for (_, place) in names.iter() {
+            if let Some(Some(entry)) = places.get(*place) {
+                policy.by_name.push(*entry);
+            }
+        }
+        policy
+    }
+
+    /// Adds the directive that `part` is.
+    fn push(&mut self, part: &str) {
+        if self.text.len() > 0 {
+            self.text.push_str("; ");
+        }
+        let mut name: Option<Span> = None;
+        let first_word = self.words.len();
+        let mut facts = Facts::none();
+        let mut nonces: Vec<Span> = Vec::new();
+        let mut hashes: Vec<HashWord> = Vec::new();
+        for word in part.split_ascii_whitespace() {
+            if name.is_none() {
+                let start = self.text.len();
+                self.text.push_str(&word.to_ascii_lowercase());
+                name = Some(Span { start, end: self.text.len() });
+                continue;
+            }
+            self.text.push(' ');
+            let start = self.text.len();
+            self.text.push_str(word);
+            let end = self.text.len();
+            self.words.push(Span { start, end });
+            match source::read(word.as_bytes()) {
+                // The value ends before the last `'`.
+                Source::Nonce(value) => nonces.push(Span { start: end.saturating_sub(value.len().saturating_add(1)), end: end.saturating_sub(1) }),
+                Source::Hash(algorithm, value) => {
+                    match algorithm {
+                        Algorithm::Sha256 => facts.sha256 = true,
+                        Algorithm::Sha384 => facts.sha384 = true,
+                        Algorithm::Sha512 => facts.sha512 = true,
+                    }
+                    let value = Span { start: end.saturating_sub(value.len().saturating_add(1)), end: end.saturating_sub(1) };
+                    hashes.push(HashWord { algorithm, value });
+                }
+                Source::UnsafeInline => facts.unsafe_inline = true,
+                Source::UnsafeEval => facts.unsafe_eval = true,
+                Source::WasmUnsafeEval => facts.wasm_unsafe_eval = true,
+                Source::UnsafeHashes => facts.unsafe_hashes = true,
+                Source::StrictDynamic => facts.strict_dynamic = true,
+                Source::ReportSample => facts.report_sample = true,
+                _ => {}
+            }
+        }
+        let text = self.text.as_str();
+        nonces.sort_unstable_by(|a, b| cut(text, *a).cmp(cut(text, *b)));
+        hashes.sort_unstable_by(|a, b| {
+            compare_hashes(a.algorithm, cut(text, a.value).as_bytes(), b.algorithm, cut(text, b.value).as_bytes())
+        });
+        let (first_nonce, first_hash) = (self.nonces.len(), self.hashes.len());
+        self.nonces.extend_from_slice(&nonces);
+        self.hashes.extend_from_slice(&hashes);
+        let Some(name) = name else { return };
+        self.entries.push(Entry {
+            name,
+            words: Span { start: first_word, end: self.words.len() },
+            nonces: Span { start: first_nonce, end: self.nonces.len() },
+            hashes: Span { start: first_hash, end: self.hashes.len() },
+            facts,
+        });
+    }
+
+    /// Whether it has no directive.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.len() == 0
+    }
+
+    pub fn disposition(&self) -> Disposition {
+        self.disposition
+    }
+
+    /// Whether it came in a header, and not in a `meta` element.
+    pub fn is_from_header(&self) -> bool {
+        self.is_from_header
+    }
+
+    /// Its directives, in the order in which they were written.
+    pub fn directives(&self) -> Vec<Directive<'_>> {
+        let mut out: Vec<Directive<'_>> = Vec::new();
+        for entry in self.entries.iter() {
+            out.push(Directive { policy: self, entry: *entry });
+        }
+        out
+    }
+
+    /// The directive with this name, in any case.
+    pub fn directive(&self, name: &str) -> Option<Directive<'_>> {
+        let entry = self.entry(&name.to_ascii_lowercase(), &mut Steps::new())?;
+        Some(Directive { policy: self, entry: *entry })
+    }
+
+    /// The directive with this name, which is in lowercase.
+    pub(crate) fn entry(&self, name: &str, steps: &mut Steps) -> Option<&Entry> {
+        let (mut low, mut high) = (0, self.by_name.len());
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let entry = self.entries.get(*self.by_name.get(middle)?)?;
+            let found = cut(&self.text, entry.name);
+            steps.add(found.len().min(name.len()).saturating_add(1));
+            match found.cmp(name) {
+                Ordering::Equal => return Some(entry),
+                Ordering::Less => low = middle + 1,
+                Ordering::Greater => high = middle,
+            }
+        }
+        None
+    }
+
+    pub(crate) fn name(&self, entry: &Entry) -> &str {
+        cut(&self.text, entry.name)
+    }
+
+    /// The words of a directive's value.
+    pub(crate) fn words(&self, entry: &Entry) -> &[Span] {
+        self.words.get(entry.words.start..entry.words.end).unwrap_or(&[])
+    }
+
+    pub(crate) fn word(&self, span: Span) -> &str {
+        cut(&self.text, span)
+    }
+
+    /// Whether the directive has `'nonce-NONCE'` (§6.7.2.2).
+    pub(crate) fn has_nonce(&self, entry: &Entry, nonce: &str, steps: &mut Steps) -> bool {
+        if nonce.len() == 0 {
+            return false;
+        }
+        let (mut low, mut high) = (entry.nonces.start, entry.nonces.end);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let Some(span) = self.nonces.get(middle) else { return false };
+            let found = cut(&self.text, *span);
+            steps.add(found.len().min(nonce.len()).saturating_add(1));
+            match found.cmp(nonce) {
+                Ordering::Equal => return true,
+                Ordering::Less => low = middle + 1,
+                Ordering::Greater => high = middle,
+            }
+        }
+        false
+    }
+
+    /// Whether the directive has the hash of `algorithm` with `value`: with `is_exact` letter for letter (§6.7.2.3), and otherwise with `-`
+    /// for `+` and `_` for `/` as the same (§6.7.3.3).
+    pub(crate) fn has_hash(&self, entry: &Entry, algorithm: Algorithm, value: &[u8], is_exact: bool, steps: &mut Steps) -> bool {
+        let (mut low, mut high) = (entry.hashes.start, entry.hashes.end);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let Some(hash) = self.hashes.get(middle) else { return false };
+            let found = cut(&self.text, hash.value).as_bytes();
+            steps.add(found.len().min(value.len()).saturating_add(1));
+            let order = if is_exact {
+                compare_hashes(hash.algorithm, found, algorithm, value)
+            } else {
+                rank(hash.algorithm).cmp(&rank(algorithm)).then(compare_digits(found, value))
+            };
+            match order {
+                Ordering::Equal => return true,
+                Ordering::Less => low = middle + 1,
+                Ordering::Greater => high = middle,
+            }
+        }
+        false
+    }
+}
+
+fn rank(algorithm: Algorithm) -> u8 {
+    match algorithm {
+        Algorithm::Sha256 => 0,
+        Algorithm::Sha384 => 1,
+        Algorithm::Sha512 => 2,
+    }
+}
+
+/// The order of hashes: by algorithm, then by digest, whether it is written in base64 or base64url, and then by how it is written. So a
+/// search can ask for the digest or for the very text.
+pub(crate) fn compare_hashes(a_algorithm: Algorithm, a: &[u8], b_algorithm: Algorithm, b: &[u8]) -> Ordering {
+    rank(a_algorithm).cmp(&rank(b_algorithm)).then(compare_digits(a, b)).then(a.cmp(b))
+}
+
+/// The order of two base64 texts, in which `-` is `+` and `_` is `/`.
+fn compare_digits(a: &[u8], b: &[u8]) -> Ordering {
+    for (x, y) in a.iter().zip(b.iter()) {
+        let order = digit(*x).cmp(&digit(*y));
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+fn digit(byte: u8) -> u8 {
+    match byte {
+        b'-' => b'+',
+        b'_' => b'/',
+        _ => byte,
+    }
+}
+
+impl Display for Policy {
+    // It writes some text, so writing it into a string never fails.
+    ghost shows = { λ _. Some specs.any_text };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+/// A directive of a policy: a name, and the words after it.
+#[derive(Clone, Copy)]
+pub struct Directive<'p> {
+    policy: &'p Policy,
+    entry: Entry,
+}
+
+impl<'p> Directive<'p> {
+    /// In lowercase.
+    pub fn name(&self) -> &'p str {
+        cut(&self.policy.text, self.entry.name)
+    }
+
+    /// The words of its value, as they were written.
+    pub fn values(&self) -> Values<'p>
+        ensures ends { specs.span result.at result.end < specs.endless }
+    {
+        Values { policy: self.policy, at: self.entry.words.start, end: self.entry.words.end }
+    }
+
+    /// Whether the questions of [`Csp`](crate::Csp) heed it. If not, it is the program's to heed, as `sandbox` and `report-to`, or it is
+    /// no directive of the standard.
+    pub fn is_checked(&self) -> bool {
+        let name = self.name();
+        for checked in CHECKED {
+            if name == checked {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The words of its value that say nothing there: no source expression, or a `'none'` beside others. They match nothing, and are most
+    /// often mistakes, such as `'slef'` or `https://a.example/?q`.
+    ///
+    /// A word that is right is not among them even if another one leaves it without effect, as `'strict-dynamic'` does with a host, or
+    /// if no question here depends on it, as on `'report-sha256'`. Of a directive that is not [checked](Directive::is_checked) nothing is
+    /// known, so there are none.
+    pub fn ignored(&self) -> Vec<&'p str> {
+        let mut out: Vec<&'p str> = Vec::new();
+        if !self.is_checked() {
+            return out;
+        }
+        let policy = self.policy;
+        let words = policy.words(&self.entry);
+        let is_for_ancestors = self.name() == "frame-ancestors";
+        for span in words {
+            let word = cut(&policy.text, *span);
+            let is_ignored = match source::read(word.as_bytes()) {
+                Source::Unknown => true,
+                Source::Nothing => words.len() > 1,
+                Source::Star | Source::Scheme(_) | Source::Host(_) | Source::SelfOrigin => false,
+                // The standard gives `frame-ancestors` a list of its own, without these.
+                _ => is_for_ancestors,
+            };
+            if is_ignored {
+                out.push(word);
+            }
+        }
+        out
+    }
+}
+
+/// The words of a directive's value, in order.
+#[derive(Clone, Copy)]
+pub struct Values<'p> {
+    policy: &'p Policy,
+    at: usize,
+    end: usize,
+}
+
+impl<'p> Iterator for Values<'p> {
+    type Item = &'p str;
+
+    ghost next_gives = { specs.Lifted specs.Gives_value };
+    ghost remaining = { specs.values_left };
+
+    fn next(&mut self) -> Option<&'p str> {
+        if self.at >= self.end {
+            return None;
+        }
+        let policy = self.policy;
+        let span = policy.words.get(self.at)?;
+        self.at += 1;
+        Some(cut(&policy.text, *span))
+    }
+}

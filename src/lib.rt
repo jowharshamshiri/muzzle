@@ -1,0 +1,30 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Content Security Policy Level 3: policies read from headers and `meta` elements, and asked what they let a page load, run, frame
+//! and submit.
+//!
+//! [`Csp`] holds the policies of one document. Each question gives a [`Verdict`]: whether an enforced policy blocks, and a
+//! [`Violation`] for each policy that says no.
+//!
+//! Every function ends, does not panic and stays in bounds, on any input. That the answers are those of the standard is tested, and
+//! not proved.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod csp;
+mod inline;
+mod matching;
+mod policy;
+mod request;
+mod source;
+mod steps;
+
+pub use csp::{Csp, MAX_ANCESTORS, Verdict, Violation};
+pub use inline::{Inline, usable_nonce};
+pub use policy::{Directive, Disposition, Policy, Values};
+pub use request::{Destination, Request, report_url};
+
+#[cfg(test)]
+mod tests;

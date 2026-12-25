@@ -1,0 +1,10 @@
+muzzle
+Copyright 2026 The muzzle contributors
+
+This product is under the Apache License 2.0, which LICENSE holds.
+
+muzzle follows the text of Content Security Policy Level 3, https://w3c.github.io/webappsec-csp/, as it is in
+https://github.com/w3c/webappsec-csp at a204fd8e7dbc8455d5efa43bbffde063aff04e4a. It has none of that text in it.
+
+In the repository, and not in the can: the cases in conformance/ are made from pages of web-platform-tests, which are by the
+web-platform-tests contributors and under the 3-Clause BSD License. That licence is beside them.

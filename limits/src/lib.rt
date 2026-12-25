@@ -1,0 +1,121 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that proves of itself that it does nothing but allocate (`specs/Allows.antt`) and that it ends, and calls all of muzzle. Its
+//! proof fails if muzzle does not say the same of its own functions.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use muzzle::{Csp, Destination, Directive, Disposition, Inline, MAX_ANCESTORS, Policy, Request, Verdict, Violation, report_url, usable_nonce};
+use slither::{Origin, Url};
+
+/// The policies of a document from its headers' values and its `meta` elements.
+pub fn policies(page: &Url, enforced: &[&[u8]], monitored: &[&[u8]], metas: &[&str]) -> Csp {
+    let mut csp = Csp::new(page.origin());
+    for value in enforced {
+        csp.add_header(value, Disposition::Enforce);
+    }
+    for value in monitored {
+        csp.add_header(value, Disposition::Report);
+    }
+    for content in metas {
+        csp.add_meta(content);
+    }
+    csp
+}
+
+/// What the policies say of a script, before it is asked for, after a redirect and when it has come.
+pub fn script(csp: &Csp, first: &Url, second: &Url, nonce: &str, integrity: &str, parser_inserted: bool) -> Vec<String> {
+    let request = Request::new(first, Destination::Script).nonce(nonce).integrity(integrity).parser_inserted(parser_inserted);
+    let mut lines: Vec<String> = Vec::new();
+    tell(csp, &csp.report_request(&request), &request.blocked_uri(), &mut lines);
+    tell(csp, &csp.check_request(&request), &request.blocked_uri(), &mut lines);
+    let request = request.redirected_to(second);
+    tell(csp, &csp.check_request(&request), &request.blocked_uri(), &mut lines);
+    tell(csp, &csp.check_response(&request, second), &request.blocked_uri(), &mut lines);
+    lines
+}
+
+fn tell(csp: &Csp, verdict: &Verdict, resource: &str, lines: &mut Vec<String>) {
+    for violation in verdict.violations() {
+        lines.push(line(csp, violation, resource));
+    }
+}
+
+fn line(csp: &Csp, violation: &Violation, resource: &str) -> String {
+    let mut out = String::from(violation.effective_directive());
+    out.push_str(if violation.disposition() == Disposition::Enforce { " blocks " } else { " would block " });
+    out.push_str(resource);
+    out.push_str(violation.sample());
+    if let Some(policy) = csp.policies().get(violation.policy()) {
+        out.push_str(&policy.to_string());
+    }
+    out
+}
+
+/// Whether all that a document holds may run.
+pub fn inline(csp: &Csp, nonce: Option<&str>, attributes: &[(&str, &str)], text: &str) -> bool {
+    let nonce = usable_nonce(nonce, attributes, false);
+    for what in [
+        Inline::Script { nonce, parser_inserted: true }, Inline::ScriptAttribute, Inline::Style { nonce }, Inline::StyleAttribute, Inline::JavascriptUrl,
+    ] {
+        if csp.check_inline(what, text).is_blocked() {
+            return false;
+        }
+    }
+    !csp.check_eval(text).is_blocked() && !csp.check_wasm().is_blocked()
+}
+
+/// Whether the document may have this base, send a form there and stand in these frames.
+pub fn places(csp: &Csp, url: &Url, ancestors: &[Option<Origin>]) -> bool {
+    ancestors.len() <= MAX_ANCESTORS
+        && !csp.check_base(url).is_blocked()
+        && !csp.check_form(&Request::new(url, Destination::Other)).is_blocked()
+        && !csp.check_ancestors(ancestors).is_blocked()
+}
+
+/// The words that mean nothing, and the directives that are the program's to heed.
+pub fn doubts(csp: &Csp) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for policy in csp.policies() {
+        for directive in policy.directives() {
+            note(&directive, &mut out);
+        }
+    }
+    out
+}
+
+fn note(directive: &Directive<'_>, out: &mut Vec<String>) {
+    if !directive.is_checked() {
+        out.push(directive.name().to_owned());
+        for value in directive.values() {
+            out.push(value.to_owned());
+        }
+    }
+    for value in directive.ignored() {
+        out.push(value.to_owned());
+    }
+}
+
+/// Where the reports of a policy go.
+pub fn endpoints(policy: &Policy, page: &Url) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if policy.disposition() == Disposition::Report || policy.is_from_header() {
+        if let Some(directive) = policy.directive("report-to") {
+            for value in directive.values() {
+                out.push(value.to_owned());
+            }
+        }
+    }
+    out.push(report_url(page));
+    out
+}
+
+pub fn hides_nonces(csp: &Csp) -> bool {
+    csp.has_header_policy() || csp.enforces("sandbox")
+}
+
+pub fn violations_of(verdict: Verdict) -> Vec<Violation> {
+    verdict.into_violations()
+}

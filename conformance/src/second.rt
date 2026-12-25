@@ -1,0 +1,175 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A second matcher of addresses, written as the standard words it (§6.7.2.5 to §6.7.2.10) and without a thought for time, and its
+//! comparison with muzzle on random policies and addresses.
+
+use muzzle::{Csp, Destination, Disposition, Request};
+use slither::{Host, Origin, Url, default_port, percent};
+
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % limit as u64) as usize
+    }
+
+    fn of<'t>(&mut self, all: &[&'t str]) -> &'t str {
+        all[self.below(all.len())]
+    }
+}
+
+fn scheme_part_matches(a: &str, b: &str) -> bool {
+    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    a == b || matches!((a.as_str(), b.as_str()), ("http", "https") | ("ws", "wss" | "http" | "https") | ("wss", "https"))
+}
+
+fn host_part_matches(pattern: &str, host: &Host) -> bool {
+    let Host::Domain(host) = host else { return false };
+    if pattern == "*" {
+        return true;
+    }
+    match pattern.strip_prefix('*') {
+        Some(remaining) if remaining.starts_with('.') => host.to_lowercase().ends_with(&remaining.to_lowercase()),
+        _ => pattern.to_lowercase() == host.to_lowercase(),
+    }
+}
+
+fn port_part_matches(input: Option<&str>, url: &Url) -> bool {
+    if input == Some("*") {
+        return true;
+    }
+    let input = input.map(|it| it.parse::<u128>().unwrap());
+    input == url.port().map(u128::from) || (url.port().is_none() && input == default_port(url.scheme()).map(u128::from))
+}
+
+fn path_part_matches(a: &str, b: &str) -> bool {
+    if a.is_empty() || (a == "/" && b.is_empty()) {
+        return true;
+    }
+    let is_exact = !a.ends_with('/');
+    let (mut list_a, list_b): (Vec<&str>, Vec<&str>) = (a.split('/').collect(), b.split('/').collect());
+    if list_a.len() > list_b.len() || (is_exact && list_a.len() != list_b.len()) {
+        return false;
+    }
+    if !is_exact {
+        list_a.pop();
+    }
+    list_a.iter().zip(&list_b).all(|(a, b)| percent::decode(a.as_bytes()) == percent::decode(b.as_bytes()))
+}
+
+/// The parts of a host-source, if `text` is one.
+fn host_source(text: &str) -> Option<(Option<&str>, &str, Option<&str>, &str)> {
+    let (scheme, rest) = match text.split_once("://") {
+        Some((scheme, rest)) => (Some(scheme), rest),
+        None => (None, text),
+    };
+    let is_scheme = |it: &str| it.starts_with(|c: char| c.is_ascii_alphabetic()) && it.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    if scheme.is_some_and(|it| !is_scheme(it)) {
+        return None;
+    }
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let labels = host.strip_prefix("*.").unwrap_or(host);
+    let labels = labels.strip_suffix('.').unwrap_or(labels);
+    let is_host = host == "*" || labels.split('.').all(|it| !it.is_empty() && it.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    let is_port = port.is_none_or(|it| it == "*" || (!it.is_empty() && it.chars().all(|c| c.is_ascii_digit())));
+    let is_path = path.chars().all(|c| c.is_ascii_alphanumeric() || "/-._~%!$&'()*+=:@".contains(c));
+    if is_host && is_port && is_path { Some((scheme, host, port, path)) } else { None }
+}
+
+fn matches(url: &Url, expression: &str, origin: Option<&Origin>, is_redirected: bool) -> bool {
+    if expression == "*" {
+        return matches!(url.scheme(), "http" | "https") || origin.is_some_and(|it| it.scheme() == url.scheme());
+    }
+    if expression.eq_ignore_ascii_case("'self'") {
+        let Some(origin) = origin else { return false };
+        if url.scheme() == "blob" {
+            return false;
+        }
+        let is_safe = matches!(url.scheme(), "https" | "wss") || (origin.scheme() == "http" && matches!(url.scheme(), "http" | "ws"));
+        return url.origin().as_ref() == Some(origin) || (url.host() == Some(origin.host()) && url.port() == origin.port() && is_safe);
+    }
+    if expression.starts_with('\'') {
+        return false;
+    }
+    if let Some(scheme) = expression.strip_suffix(':') {
+        if scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)) {
+            return scheme_part_matches(scheme, url.scheme());
+        }
+    }
+    let Some((scheme, host, port, path)) = host_source(expression) else { return false };
+    let Some(theirs) = url.host() else { return false };
+    let fits = match scheme {
+        Some(scheme) => scheme_part_matches(scheme, url.scheme()),
+        None => origin.is_some_and(|it| scheme_part_matches(it.scheme(), url.scheme())),
+    };
+    fits && host_part_matches(host, theirs) && port_part_matches(port, url) && (is_redirected || path_part_matches(path, url.path()))
+}
+
+const SCHEMES: [&str; 8] = ["http", "https", "HTTPS", "ws", "wss", "ftp", "x", "1"];
+const HOSTS: [&str; 14] = ["a.test", "A.test", "b.a.test", "c.b.a.test", "*.a.test", "*.A.test", "*", "*.test", "a.test.", "a..test", "127.0.0.1", "ba.test", "*a.test", ""];
+const PORTS: [&str; 10] = ["", "", "", ":80", ":443", ":0443", ":8080", ":*", ":", ":65616"];
+const PIECES: [&str; 14] = ["/", "/", "a", "b", "%61", "%2F", "%2f", "%", "%2", "%zz", "%25", "A", ".", "~"];
+
+fn path(random: &mut Random) -> String {
+    let mut out = String::new();
+    for i in 0..random.below(7) {
+        out.push_str(if i == 0 { "/" } else { random.of(&PIECES) });
+    }
+    out
+}
+
+fn expression(random: &mut Random) -> String {
+    match random.below(10) {
+        0 => random.of(&["*", "'self'", "'SELF'", "'none'", "'nonce-a'", "'self'x", "a_b", "data:", "blob:", ":"]).to_owned(),
+        1 => format!("{}:", random.of(&SCHEMES)),
+        2..=5 => format!("{}{}{}", random.of(&HOSTS), random.of(&PORTS), path(random)),
+        _ => format!("{}://{}{}{}", random.of(&SCHEMES), random.of(&HOSTS), random.of(&PORTS), path(random)),
+    }
+}
+
+fn address(random: &mut Random) -> String {
+    match random.below(12) {
+        0 => random.of(&["data:,x", "blob:http://a.test/1", "about:blank", "mailto:a@a.test"]).to_owned(),
+        _ => {
+            let host = random.of(&["a.test", "b.a.test", "c.b.a.test", "a.test.", "ba.test", "127.0.0.1", "[::1]", "test"]);
+            format!("{}://{host}{}{}", random.of(&["http", "https", "ws", "wss", "ftp"]), random.of(&["", "", ":80", ":443", ":8080", ":80"]), path(random))
+        }
+    }
+}
+
+/// Whether both say the same of 400,000 questions.
+pub fn agrees() -> bool {
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    let (mut wrong, mut allowed) = (0, 0);
+    let count = 400_000;
+    for _ in 0..count {
+        let page = if random.below(12) == 0 { None } else { Url::parse(&address(&mut random)).ok().and_then(|it| it.origin()) };
+        let Ok(url) = Url::parse(&address(&mut random)) else { continue };
+        let list: Vec<String> = (0..random.below(4)).map(|_| expression(&mut random)).collect();
+        let is_redirected = random.below(4) == 0;
+        let mut csp = Csp::new(page.clone());
+        csp.add_header(format!("img-src {}", list.join(" ")).as_bytes(), Disposition::Enforce);
+        let request = Request::new(&url, Destination::Image);
+        let request = if is_redirected { request.redirected_to(&url) } else { request };
+        let ours = !csp.check_request(&request).is_blocked();
+        let theirs = list.iter().any(|it| matches(&url, it, page.as_ref(), is_redirected));
+        allowed += theirs as usize;
+        if ours != theirs {
+            wrong += 1;
+            if wrong <= 5 {
+                println!("  {url} by {list:?} on {page:?}: {ours} and not {theirs}");
+            }
+        }
+    }
+    println!("{count} random questions, {allowed} of them allowed: {wrong} answers differ from the second matcher's");
+    // Most lists allow nothing; too few that do would show little.
+    wrong == 0 && allowed > count / 20
+}

@@ -1,0 +1,35 @@
+-- Copyright 2026 The muzzle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Each step of a search leaves fewer places, and each step along two paths less of the first.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.muzzle.crate.given use
+    matching-paths_match-given, policy-impl-Policy-entry-given, policy-impl-Policy-has_hash-given, policy-impl-Policy-has_nonce-given
+from RattleGenerated.Prelude use length, ⊤, ◌-◌, ◌≤◌
+
+abbrev pub matching-paths_match {𝓁} : matching-paths_match-given {𝓁, _}
+matching-paths_match = record {
+  loop-at = λ now. (now.at ≤ length now.source.now) × (now.other ≤ length now.path.now);
+  loop-at-measure = λ now. length now.source - now.at;
+}
+
+abbrev pub policy-impl-Policy-entry {𝓁} : policy-impl-Policy-entry-given {𝓁, _}
+policy-impl-Policy-entry = record {
+  loop-low = λ now. ⊤;
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub policy-impl-Policy-has_hash {𝓁} : policy-impl-Policy-has_hash-given {𝓁, _}
+policy-impl-Policy-has_hash = record {
+  loop-low = λ now. ⊤;
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub policy-impl-Policy-has_nonce {𝓁} : policy-impl-Policy-has_nonce-given {𝓁, _}
+policy-impl-Policy-has_nonce = record {
+  loop-low = λ now. ⊤;
+  loop-low-measure = λ now. now.high - now.low;
+}

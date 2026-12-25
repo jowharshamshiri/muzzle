@@ -1,0 +1,1931 @@
+# What pages of web-platform-tests ask of a policy, and what they expect. README.md says how to read it.
+
+page base-uri/base-uri-allow-leading-zero-port.sub.html
+meta base-uri http://www1.web-platform.test:08000/
+ask base http://www1.web-platform.test:8000/ -> allow
+
+page base-uri/base-uri-allow.sub.html
+meta base-uri http://www1.web-platform.test:8000/
+ask base http://www1.web-platform.test:8000/ -> allow
+
+page base-uri/base-uri-deny-url-encoded-host.sub.html
+meta base-uri http://www1%2Eweb-platform.test:8000/
+ask base http://www2.web-platform.test:8000/ -> block base-uri
+
+page base-uri/base-uri-deny.sub.html
+meta base-uri http://www1.web-platform.test:8000/
+ask base http://www2.web-platform.test:8000/ -> block base-uri
+
+page base-uri/base-uri_iframe_sandbox.sub.html
+meta base-uri http://web-platform.test:8000/base/
+ask base http://web-platform.test:8000/base/ -> allow
+ask base http://www2.web-platform.test:8000/base/ -> block base-uri
+
+page base-uri/report-uri-does-not-respect-base-uri.sub.html
+enforce script-src 'self' 'unsafe-inline'; img-src 'none'; report-uri /reporting/resources/report.py?op=put&reportID=1
+ask image http://web-platform.test:8000/content-security-policy/support/fail.png -> block img-src
+
+page blob/blob-urls-do-not-match-self.sub.html
+meta script-src 'self' 'unsafe-inline'; connect-src 'self'; child-src 'self';
+ask script blob:http://web-platform.test:8000/1 dynamic -> block script-src-elem
+
+page blob/blob-urls-match-blob.sub.html
+meta script-src 'self' 'unsafe-inline' blob:; connect-src 'self';
+ask script blob:http://web-platform.test:8000/1 dynamic -> allow
+
+page blob/frame-src-blob-matches-blob.sub.html
+meta script-src 'self' 'unsafe-inline'; frame-src blob:;
+ask iframe blob:http://web-platform.test:8000/1 -> allow
+
+page blob/frame-src-self-does-not-match-blob.sub.html
+meta script-src 'self' 'unsafe-inline'; frame-src 'self';
+ask iframe blob:http://web-platform.test:8000/1 -> block frame-src
+
+page blob/self-doesnt-match-blob.sub.html
+meta connect-src 'self'; script-src 'self' 'unsafe-inline'; child-src 'self';
+ask worker blob:http://web-platform.test:8000/1 -> block worker-src
+
+page blob/star-doesnt-match-blob.sub.html
+meta connect-src 'self'; script-src 'self' 'unsafe-inline'; child-src *;
+ask worker blob:http://web-platform.test:8000/1 -> block worker-src
+
+page child-src/child-src-about-blank-allowed-by-scheme.sub.html
+meta child-src about:; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask iframe about:blank -> allow
+
+page child-src/child-src-allowed.sub.html
+meta child-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask iframe http://web-platform.test:8000/content-security-policy/support/postmessage-pass.html -> allow
+
+page child-src/child-src-blocked.sub.html
+meta child-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask iframe http://web-platform.test:8000/content-security-policy/support/postmessage-fail.html -> block frame-src
+
+page child-src/child-src-conflicting-frame-src.sub.html
+meta frame-src 'none'; child-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask iframe http://web-platform.test:8000/content-security-policy/support/postmessage-fail.html -> block frame-src
+
+page child-src/child-src-cross-origin-load.sub.html
+meta child-src 'self' http://www1.web-platform.test:8000; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask iframe http://web-platform.test:8000/content-security-policy/support/postmessage-pass.html -> allow
+ask iframe http://www1.web-platform.test:8000/content-security-policy/support/postmessage-pass.html -> allow
+ask iframe http://www2.web-platform.test:8000/content-security-policy/support/postmessage-fail.html -> block frame-src
+
+page child-src/child-src-redirect-blocked.sub.html
+meta child-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask iframe http://www1.web-platform.test:8000/content-security-policy/support/postmessage-fail.html from=http://web-platform.test:8000/common/redirect.py -> block frame-src
+
+page child-src/child-src-worker-allowed.sub.html
+meta child-src 'self'; script-src 'unsafe-inline'; connect-src 'self';
+ask worker http://web-platform.test:8000/content-security-policy/support/post-message.js -> allow
+
+page child-src/child-src-worker-blocked.sub.html
+meta child-src 'none'; script-src 'unsafe-inline'; connect-src 'self';
+ask worker http://web-platform.test:8000/content-security-policy/support/post-message.js -> block worker-src
+
+page frame-src/frame-src-about-blank-allowed-by-scheme.sub.html
+meta frame-src about:; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask iframe about:blank -> allow
+
+page frame-src/frame-src-allowed.sub.html
+meta frame-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask iframe http://web-platform.test:8000/content-security-policy/support/postmessage-pass.html -> allow
+
+page frame-src/frame-src-blocked-path-matching.sub.html
+meta frame-src data: https://www1.web-platform.test:8443/content-security-policy/support/;
+ask iframe https://www1.web-platform.test:8443/content-security-policy/support/postmessage-pass.html -> allow
+ask iframe https://www1.web-platform.test:8443/content-security-policy/resource/ -> block frame-src
+ask iframe data:text/html,%3Ch1%3EHello%20World%3C/h1%3E -> allow
+
+page frame-src/frame-src-blocked.sub.html
+meta frame-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask iframe http://web-platform.test:8000/content-security-policy/support/postmessage-fail.html -> block frame-src
+
+page frame-src/frame-src-cross-origin-load.sub.html
+meta frame-src 'self' https://www1.web-platform.test:8443;
+ask iframe http://web-platform.test:8000/content-security-policy/support/postmessage-pass.html -> allow
+ask iframe https://www1.web-platform.test:8443/content-security-policy/support/postmessage-pass.html -> allow
+ask iframe https://not-web-platform.test:8443/content-security-policy/support/postmessage-fail.html -> block frame-src
+
+page frame-src/frame-src-sandboxed-allowed.html
+enforce frame-src 'self'; sandbox allow-scripts
+ask iframe http://web-platform.test:8000/content-security-policy/support/postmessage-pass.html -> allow
+
+page object-src/object-src-pdf-byte-range-allowed.html
+meta object-src 'self'; connect-src 'none'
+ask embed http://web-platform.test:8000/content-security-policy/support/support.pdf -> allow
+
+page object-src/object-src-url-allowed-img-src-none.html
+enforce object-src 'self'; img-src 'none'; script-src 'self' 'unsafe-inline'; report-uri /reporting/resources/report.py?op=put&reportID=1
+ask object http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page object-src/object-src-url-allowed.html
+enforce object-src 'self'; script-src 'self' 'unsafe-inline'; report-uri /reporting/resources/report.py?op=put&reportID=1
+ask object http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page object-src/object-src-url-blocked.html
+meta object-src 'none'; script-src 'self' 'unsafe-inline';
+ask object http://web-platform.test:8000/content-security-policy/support/fail.png -> block object-src
+
+page object-src/object-src-url-embed-allowed-img-src-none.html
+enforce object-src 'self'; img-src 'none'; script-src 'self' 'unsafe-inline'; report-uri /reporting/resources/report.py?op=put&reportID=1
+ask embed http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page object-src/object-src-url-embed-allowed.html
+enforce object-src 'self'; script-src 'self' 'unsafe-inline'; report-uri /reporting/resources/report.py?op=put&reportID=1
+ask embed http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page object-src/object-src-url-embed-blocked.html
+meta object-src 'none'; script-src 'self' 'unsafe-inline';
+ask embed http://web-platform.test:8000/content-security-policy/support/fail.png -> block object-src
+
+page object-src/object-src-url-redirect-allowed.html
+enforce object-src 'self'; script-src 'self' 'unsafe-inline'; report-uri /reporting/resources/report.py?op=put&reportID=1
+ask object http://web-platform.test:8000/content-security-policy/support/pass.png from=http://web-platform.test:8000/common/redirect.py -> allow
+
+page object-src/object-src-url-redirect-blocked.sub.html
+meta object-src 'self'; script-src 'self' 'unsafe-inline';
+ask object http://www1.web-platform.test:8000/content-security-policy/support/fail.png from=http://web-platform.test:8000/common/redirect.py -> block object-src
+
+page worker-src/dedicated-child.sub.html
+meta child-src http://web-platform.test:8000 blob:
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+ask worker blob:http://web-platform.test:8000/1 -> allow
+
+page worker-src/dedicated-fallback.sub.html
+meta worker-src http://web-platform.test:8000 blob:; child-src 'none'
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+ask worker blob:http://web-platform.test:8000/1 -> allow
+
+page worker-src/dedicated-list.sub.html
+meta worker-src http://web-platform.test:8000 blob:
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+ask worker blob:http://web-platform.test:8000/1 -> allow
+
+page worker-src/dedicated-none.sub.html
+meta worker-src 'none'
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> block worker-src
+ask worker blob:http://web-platform.test:8000/1 -> block worker-src
+
+page worker-src/dedicated-self.sub.html
+meta worker-src 'self'
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/dedicated-worker-src-child-fallback.sub.html
+meta child-src 'self'; script-src 'none' 'nonce-foo'; default-src 'none';
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/dedicated-worker-src-default-fallback.sub.html
+meta default-src 'self'
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/dedicated-worker-src-script-fallback.sub.html
+meta script-src 'self'; default-src 'none';
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/dedicated-worker-src-self-fallback.sub.html
+meta worker-src 'self'; child-src 'none'; script-src 'none' 'nonce-foo'; default-src 'none';
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/dedicated-worker-src-child-fallback-blocked.sub.html
+meta child-src 'none'; script-src 'self'; default-src 'none';
+ask worker http://web-platform.test:8000/content-security-policy/support/ping.js -> block worker-src
+
+page worker-src/service-child.https.sub.html
+self https://web-platform.test:8443/
+meta child-src https://web-platform.test:8443
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> allow
+
+page worker-src/service-fallback.https.sub.html
+self https://web-platform.test:8443/
+meta worker-src https://web-platform.test:8443; child-src 'none'
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> allow
+
+page worker-src/service-list.https.sub.html
+self https://web-platform.test:8443/
+meta worker-src https://web-platform.test:8443
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> allow
+
+page worker-src/service-self.https.sub.html
+self https://web-platform.test:8443/
+meta worker-src 'self'
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> allow
+
+page worker-src/service-worker-src-child-fallback.https.sub.html
+self https://web-platform.test:8443/
+meta child-src 'self'; script-src 'none' 'nonce-foo'; default-src 'none';
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> allow
+
+page worker-src/service-worker-src-default-fallback.https.sub.html
+self https://web-platform.test:8443/
+meta default-src 'self'
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> allow
+
+page worker-src/service-worker-src-script-fallback.https.sub.html
+self https://web-platform.test:8443/
+meta script-src 'self'; default-src 'none';
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> allow
+
+page worker-src/service-worker-src-self-fallback.https.sub.html
+self https://web-platform.test:8443/
+meta worker-src 'self'; child-src 'none'; script-src 'none' 'nonce-foo'; default-src 'none';
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> allow
+
+page worker-src/service-none.https.sub.html
+self https://web-platform.test:8443/
+meta worker-src 'none'
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> block worker-src
+
+page worker-src/service-worker-src-child-fallback-blocked.https.sub.html
+self https://web-platform.test:8443/
+meta child-src 'none'; script-src 'self'; default-src 'none';
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js -> block worker-src
+
+page worker-src/shared-child.sub.html
+meta child-src http://web-platform.test:8000 blob:
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+ask sharedworker blob:http://web-platform.test:8000/1 -> allow
+
+page worker-src/shared-fallback.sub.html
+meta worker-src http://web-platform.test:8000 blob:; child-src 'none'
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+ask sharedworker blob:http://web-platform.test:8000/1 -> allow
+
+page worker-src/shared-list.sub.html
+meta worker-src http://web-platform.test:8000 blob:
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+ask sharedworker blob:http://web-platform.test:8000/1 -> allow
+
+page worker-src/shared-none.sub.html
+meta worker-src 'none'
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> block worker-src
+ask sharedworker blob:http://web-platform.test:8000/1 -> block worker-src
+
+page worker-src/shared-self.sub.html
+meta worker-src 'self'
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/shared-worker-src-child-fallback.sub.html
+meta child-src 'self'; script-src 'none' 'nonce-foo'; default-src 'none';
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/shared-worker-src-default-fallback.sub.html
+meta default-src 'self'
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/shared-worker-src-script-fallback.sub.html
+meta script-src 'self'; default-src 'none';
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/shared-worker-src-self-fallback.sub.html
+meta worker-src 'self'; child-src 'none'; script-src 'none' 'nonce-foo'; default-src 'none';
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> allow
+
+page worker-src/shared-worker-src-child-fallback-blocked.sub.html
+meta child-src 'none'; script-src 'self'; default-src 'none';
+ask sharedworker http://web-platform.test:8000/content-security-policy/support/ping.js -> block worker-src
+
+page form-action/form-action-self-allowed-target-blank.html
+page form-action/form-action-src-allowed-target-blank.sub.html
+page form-action/form-action-src-allowed-target-frame.sub.html
+meta form-action 'self'
+ask form http://web-platform.test:8000/content-security-policy/support/postmessage-pass.html -> allow
+
+page form-action/form-action-src-allowed.sub.html
+page form-action/form-action-src-get-allowed.sub.html
+meta form-action 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask form http://web-platform.test:8000/content-security-policy/support/postmessage-pass.html -> allow
+
+page form-action/form-action-src-default-ignored.sub.html
+meta default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'; style-src 'self'; frame-src 'self';
+ask form http://web-platform.test:8000/content-security-policy/support/postmessage-pass.html -> allow
+
+page form-action/form-action-src-blocked.sub.html
+page form-action/form-action-src-get-blocked.sub.html
+meta form-action 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask form http://web-platform.test:8000/content-security-policy/support/postmessage-fail.html -> block form-action
+
+page form-action/form-action-src-javascript-blocked.sub.html
+page form-action/form-action-src-javascript-prevented.html
+meta form-action 'none'; script-src 'self' 'nonce-noncynonce'; connect-src 'self';
+ask form javascript:void(0) -> block form-action
+
+page form-action/form-action-src-redirect-allowed-target-blank.sub.html
+page form-action/form-action-src-redirect-allowed-target-frame.sub.html
+meta form-action 'self'
+ask form http://web-platform.test:8000/content-security-policy/support/postmessage-pass.html from=http://web-platform.test:8000/common/redirect.py -> allow
+
+page form-action/form-action-src-redirect-blocked.sub.html
+meta form-action 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask form http://www1.web-platform.test:8000/content-security-policy/support/postmessage-fail.html from=http://web-platform.test:8000/common/redirect.py -> block form-action
+
+page default-src/default-src-inline-allowed.sub.html
+meta default-src 'self' about: 'unsafe-inline'; connect-src 'self';
+ask inline-script | alert_assert('PASS 1 of 2'); -> allow
+
+page default-src/default-src-inline-blocked.sub.html
+meta default-src 'self'; connect-src 'self';
+ask inline-script | alert_assert('FAIL'); -> block script-src-elem
+
+page default-src/default-src-strict_dynamic_and_unsafe_inline.html
+meta default-src 'unsafe-inline' 'strict-dynamic'
+ask inline-script | assert_unreached(''); -> block script-src-elem
+
+page default-src/default-src-sri_hash.sub.html
+enforce default-src www.web-platform.test:* 'nonce-dummy' 'sha256-wIc3KtqOuTFEu6t17sIBuOswgkV406VJvhSk79Gw6U0=' 'ShA256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c=' 'sha512-rYCVMxWV5nq8IsMo+UZNObWtEiWGok/vDN8BMoEQi41s0znSes6E1Q2aag3Lw3u2J1w2rqH7uF2ws6FpQhfSOA=='; style-src 'unsafe-inline'
+ask script http://web-platform.test:8000/content-security-policy/default-src/simpleSourcedScript.js integrity=sha256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c= dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/default-src/simpleSourcedScript.js integrity=sha256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c=%20sha512-rYCVMxWV5nq8IsMo+UZNObWtEiWGok/vDN8BMoEQi41s0znSes6E1Q2aag3Lw3u2J1w2rqH7uF2ws6FpQhfSOA== dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/default-src/simpleSourcedScript.js dynamic -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/default-src/simpleSourcedScript.js integrity=sha256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c=%20sha999-xyz dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/default-src/simpleSourcedScript.js integrity=sha256-xyz dynamic -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/default-src/simpleSourcedScript.js integrity=sha256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c=%20sha256-xyz dynamic -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/default-src/simpleSourcedScript.js integrity=sha256-xyz%20sha256-zyx dynamic -> block script-src-elem
+ask script http://www.web-platform.test:8000/content-security-policy/script-src/crossoriginScript.js dynamic -> allow
+ask script http://www.web-platform.test:8000/content-security-policy/script-src/crossoriginScript.js integrity=sha256-kKJ5c48yxzaaSBupJSCmY50hkD8xbVgZgLHLtmnkeAo= dynamic -> allow
+
+page script-src/script-src-sri_hash.sub.html
+enforce script-src www.web-platform.test:* 'nonce-dummy' 'sha256-wIc3KtqOuTFEu6t17sIBuOswgkV406VJvhSk79Gw6U0=' 'ShA256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c=' 'sha512-rYCVMxWV5nq8IsMo+UZNObWtEiWGok/vDN8BMoEQi41s0znSes6E1Q2aag3Lw3u2J1w2rqH7uF2ws6FpQhfSOA=='
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js integrity=sha256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c= dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js integrity=sha256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c=%20sha512-rYCVMxWV5nq8IsMo+UZNObWtEiWGok/vDN8BMoEQi41s0znSes6E1Q2aag3Lw3u2J1w2rqH7uF2ws6FpQhfSOA== dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js dynamic -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js integrity=sha256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c=%20sha999-xyz dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js integrity=sha256-xyz dynamic -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js integrity=sha256-L7/UQ9VWpyG7C9RDEC4ctS5hI3Zcw+ta+haPGlByG9c=%20sha256-xyz dynamic -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js integrity=sha256-xyz%20sha256-zyx dynamic -> block script-src-elem
+ask script http://www.web-platform.test:8000/content-security-policy/script-src/crossoriginScript.js dynamic -> allow
+ask script http://www.web-platform.test:8000/content-security-policy/script-src/crossoriginScript.js integrity=sha256-kKJ5c48yxzaaSBupJSCmY50hkD8xbVgZgLHLtmnkeAo= dynamic -> allow
+
+page font-src/font-match-allowed.sub.html
+meta font-src www1.web-platform.test:8000
+ask font http://www1.web-platform.test:8000/fonts/Ahem.ttf -> allow
+
+page font-src/font-mismatch-blocked.sub.html
+meta font-src www1.web-platform.test:8000
+ask font http://www2.web-platform.test:8000/fonts/Ahem.ttf -> block font-src
+
+page font-src/font-none-blocked.sub.html
+meta font-src 'none'
+ask font http://www.web-platform.test:8000/fonts/Ahem.ttf -> block font-src
+
+page font-src/font-stylesheet-font-blocked.sub.html
+meta font-src 'none'
+ask font http://web-platform.test:8000/fonts/Ahem.ttf -> block font-src
+ask style http://web-platform.test:8000/content-security-policy/support/fonts.css -> allow
+
+page font-src/font-self-allowed.html
+meta font-src 'self'
+ask font http://web-platform.test:8000/fonts/Ahem.ttf -> allow
+
+page media-src/media-src-7_1.html
+meta script-src * 'unsafe-inline'; media-src 'self'
+ask video http://web-platform.test:8000/media/A4.webm -> allow
+
+page media-src/media-src-7_1_2.sub.html
+meta script-src * 'unsafe-inline'; media-src 'self';
+ask video http://www2.web-platform.test:8000/media/A4.webm -> block media-src
+
+page media-src/media-src-7_2.html
+meta script-src * 'unsafe-inline'; media-src 'self';
+ask audio http://web-platform.test:8000/media/sound_5.oga -> allow
+
+page media-src/media-src-7_2_2.sub.html
+meta script-src * 'unsafe-inline'; media-src 'self';
+ask audio http://www2.web-platform.test:8000/media/sound_5.oga -> block media-src
+
+page media-src/media-src-7_3.sub.html
+meta script-src * 'unsafe-inline'; media-src 'self' www.web-platform.test:8000;
+ask track http://www.web-platform.test:8000/media/foo.vtt -> allow
+ask video http://web-platform.test:8000/media/A4.webm -> allow
+
+page media-src/media-src-7_3_2.sub.html
+meta script-src * 'unsafe-inline'; media-src 'self';
+ask track http://www.web-platform.test:8000/media/foo.vtt -> block media-src
+ask video http://web-platform.test:8000/media/A4.webm -> allow
+
+page media-src/media-src-blocked-blob-url.html
+meta script-src * 'unsafe-inline'; media-src https://example.com; connect-src 'self';
+ask video blob:http://web-platform.test:8000/1 -> block media-src
+ask audio blob:http://web-platform.test:8000/2 -> block media-src
+
+page media-src/media-src-blocked-data-url.html
+meta script-src * 'unsafe-inline'; media-src 'self';
+ask video data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJtcDQx -> block media-src
+ask audio data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJtcDQx -> block media-src
+
+page media-src/media-src-blocked.sub.html
+meta script-src * 'unsafe-inline'; media-src 'none'; connect-src 'self';
+ask video http://not-web-platform.test:8000/media/A4.webm -> block media-src
+ask audio http://not-web-platform.test:8000/media/sound_5.oga -> block media-src
+
+page media-src/media-src-redir-bug.sub.html
+meta script-src * 'unsafe-inline'; media-src http://www2.web-platform.test:8000/ 'self'; connect-src 'self';
+ask video http://www2.web-platform.test:8000/media/A4.webm -> allow
+ask video http://www2.web-platform.test:8000/media/A4.webm from=http://web-platform.test:8000/common/redirect.py -> allow
+
+page img-src/icon-allowed.sub.html
+meta img-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page img-src/icon-blocked.sub.html
+meta img-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask image http://web-platform.test:8000/content-security-policy/support/fail.png -> block img-src
+
+page img-src/img-src-none-blocks-css-background-image.html
+page img-src/img-src-none-blocks.html
+page img-src/img-src-targeting.html
+meta img-src 'none';
+ask image http://web-platform.test:8000/content-security-policy/support/fail.png -> block img-src
+
+page img-src/css-filter-blocked.tentative.html
+meta img-src 'none'
+ask image http://web-platform.test:8000/content-security-policy/img-src/filter.svg -> block img-src
+
+page img-src/svg-use-blocked.tentative.html
+meta img-src 'none'
+ask image http://web-platform.test:8000/content-security-policy/img-src/use.svg -> block img-src
+
+page img-src/img-src-4_1.sub.html
+meta img-src 'self' www.web-platform.test:8000
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+ask image http://www1.web-platform.test/content-security-policy/support/fail.png -> block img-src
+ask image http://www.web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page img-src/img-src-full-host-wildcard-blocked.sub.html
+meta img-src *.web-platform.test:8000
+ask image http://web-platform.test:8000/content-security-policy/support/fail.png -> block img-src
+
+page img-src/img-src-host-partial-wildcard-allowed.sub.html
+meta img-src *.web-platform.test:8000
+ask image http://www.web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page img-src/img-src-port-wildcard-allowed.sub.html
+meta img-src http://www.web-platform.test:*
+ask image http://www.web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page img-src/img-src-none-blocks-data-uri.html
+meta img-src 'none';
+ask image data:image/gif;base64,R0lGODlhAQABAIAAAP -> block img-src
+
+page img-src/report-blocked-data-uri.sub.html
+meta img-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask image data:image/gif;base64,R0lGODlhAQABAIAAAP -> block img-src
+
+page img-src/img-src-wildcard-allowed.html
+meta img-src *;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page connect-src/connect-src-beacon-allowed.sub.html
+page connect-src/connect-src-fetch-keepalive-allowed.sub.html
+meta connect-src 'self' http://web-platform.test:8000; script-src 'self' 'unsafe-inline';
+ask other http://web-platform.test:8000/common/blank.html -> allow
+
+page connect-src/connect-src-eventsource-allowed.sub.html
+meta connect-src 'self' http://web-platform.test:8000; script-src 'self' 'unsafe-inline';
+ask other http://web-platform.test:8000/content-security-policy/connect-src/resources/simple-event-stream -> allow
+
+page connect-src/connect-src-syncxmlhttprequest-allowed.sub.html
+page connect-src/connect-src-xmlhttprequest-allowed.sub.html
+meta connect-src 'self' http://web-platform.test:8000; script-src 'self' 'unsafe-inline';
+ask other http://web-platform.test:8000/xmlhttprequest/resources/get.txt -> allow
+
+page connect-src/connect-src-beacon-blocked.sub.html
+page connect-src/connect-src-eventsource-blocked.sub.html
+page connect-src/connect-src-syncxmlhttprequest-blocked.sub.html
+page connect-src/connect-src-xmlhttprequest-blocked.sub.html
+meta connect-src 'self'; script-src 'self' 'unsafe-inline';
+ask other http://www1.web-platform.test:8000/content-security-policy/support/fail.png -> block connect-src
+
+page connect-src/connect-src-fetch-keepalive-blocked.sub.html
+meta connect-src 'self'; script-src 'self' 'unsafe-inline';
+ask other http://www1.web-platform.test:8000/common/blank.html -> block connect-src
+
+page connect-src/connect-src-beacon-redirect-to-blocked.sub.html
+page connect-src/connect-src-fetch-keepalive-redirect-to-blocked.sub.html
+page connect-src/connect-src-syncxmlhttprequest-redirect-to-blocked.sub.html
+page connect-src/connect-src-xmlhttprequest-redirect-to-blocked.sub.html
+meta connect-src 'self'; script-src 'self' 'unsafe-inline';
+ask other http://www1.web-platform.test:8000/content-security-policy/support/fail.png from=http://web-platform.test:8000/common/redirect.py -> block connect-src
+
+page connect-src/connect-src-eventsource-redirect-to-blocked.sub.html
+meta connect-src 'self' http://web-platform.test:8000/security/contentSecurityPolicy/resources/redir.php; script-src 'self' 'unsafe-inline';
+ask other http://www1.web-platform.test:8000/content-security-policy/support/fail.png from=http://web-platform.test:8000/common/redirect.py -> block connect-src
+
+page connect-src/connect-src-json-import-allowed.sub.html
+meta connect-src 'self'; script-src http://web-platform.test:8000/resources/testharness.js http://web-platform.test:8000/resources/testharnessreport.js 'unsafe-inline';
+ask json http://web-platform.test:8000/common/dummy.json -> allow
+
+page connect-src/connect-src-json-import-blocked.sub.html
+meta connect-src 'none'; script-src 'self' 'unsafe-inline';
+ask json http://web-platform.test:8000/common/dummy.json -> block connect-src
+
+page connect-src/connect-src-json-import-in-worker-and-worklet-blocked.https.html
+self https://web-platform.test:8443/
+meta connect-src 'none'
+ask json https://web-platform.test:8443/common/dummy.json -> block connect-src
+
+page connect-src/connect-src-text-import-allowed.sub.html
+meta connect-src 'self'; script-src http://web-platform.test:8000/resources/testharness.js http://web-platform.test:8000/resources/testharnessreport.js 'unsafe-inline';
+ask text http://web-platform.test:8000/common/text-plain.txt -> allow
+
+page connect-src/connect-src-text-import-blocked.sub.html
+meta connect-src 'none'; script-src 'self' 'unsafe-inline';
+ask text http://web-platform.test:8000/common/text-plain.txt -> block connect-src
+
+page connect-src/connect-src-websocket-allowed.sub.html
+meta connect-src 'self' ws://www1.web-platform.test:8666/echo; script-src 'self' 'unsafe-inline';
+ask other http://www1.web-platform.test:8666/echo -> allow
+
+page connect-src/connect-src-websocket-blocked.sub.html
+meta connect-src 'self'; script-src 'self' 'unsafe-inline';
+ask other http://www1.web-platform.test:8666/echo -> block connect-src
+
+page connect-src/connect-src-websocket-self.sub.html
+meta connect-src 'self'; script-src 'self' 'unsafe-inline';
+ask other http://web-platform.test:8000/echo -> allow
+ask other https://web-platform.test:8000/echo -> allow
+
+page connect-src/worker-connect-src-allowed.sub.html
+meta connect-src 'self'; script-src 'self' 'unsafe-inline';
+ask other http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page connect-src/worker-from-guid.sub.html
+meta connect-src 'self'; script-src 'self' 'unsafe-inline' blob:;
+ask other http://www.web-platform.test:8000/xmlhttprequest/resources/get.txt -> block connect-src
+ask worker blob:http://web-platform.test:8000/1 -> allow
+
+page generic/directive-name-case-insensitive.sub.html
+meta IMg-sRC 'self' 'unsafe-inline' http://www1.web-platform.test:8000; img-src 'self' 'unsafe-inline' http://www2.web-platform.test:8000;
+ask image http://www1.web-platform.test:8000/content-security-policy/support/pass.png -> allow
+ask image http://www2.web-platform.test:8000/content-security-policy/support/fail.png -> block img-src
+
+page generic/duplicate-directive.sub.html
+meta script-src 'self' 'unsafe-inline' 'unsafe-inline'; script-src 'none'; connect-src 'self';
+ask inline-script | alert_assert('PASS (1/1)'); -> allow
+
+page generic/eval-typecheck-callout-order.html
+enforce script-src 'nonce-abc'
+ask eval | 0 -> block script-src
+
+page generic/domparser-document-report-only-inline-style.html
+report style-src 'none'
+ask style-attribute | color: red; -> report style-src-attr
+ask inline-style | .x { color: blue; } -> report style-src-elem
+
+page generic/domparser-document-suppresses-csp-warning-for-inline-style.tentative.html
+meta style-src 'none'
+ask style-attribute | color: red; -> block style-src-attr
+ask inline-style | .x { color: blue; } -> block style-src-elem
+
+page generic/generic-0_1-img-src.html
+meta default-src 'self' 'unsafe-inline';
+ask image http://www1.web-platform.test:8000/content-security-policy/support/fail.png -> block img-src
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/generic-0_1-script-src.html
+meta default-src 'self' 'unsafe-inline';
+ask script http://www1.web-platform.test:8000/content-security-policy/generic/fail-0_1.js -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/generic/pass-0_1.js -> allow
+
+page generic/generic-0_10_1.sub.html
+meta script-src 'self' www.web-platform.test 'unsafe-inline';
+ask script http://www.web-platform.test:8001/content-security-policy/generic/unreached.js -> block script-src-elem
+
+page generic/generic-0_2.html
+meta script-src 'self' 'nonce-abc';
+ask script http://web-platform.test:8000/content-security-policy/generic/positiveTest.js -> allow
+
+page generic/generic-0_2_2.sub.html
+meta script-src 'self' 'unsafe-inline';
+ask script http://web-platform.test:8001/content-security-policy/generic/unreached.js -> block script-src-elem
+
+page generic/generic-0_2_3.html
+meta script-src 'self' 'unsafe-inline';
+ask script http://www.web-platform.test:8000/content-security-policy/generic/unreached.js -> block script-src-elem
+
+page generic/generic-0_8.sub.html
+meta script-src 'self' *.web-platform.test:8000 'unsafe-inline';
+ask script http://www.web-platform.test:8000/content-security-policy/generic/wildcardHostTestSuceeds.js dynamic -> allow
+
+page generic/generic-0_8_1.sub.html
+meta script-src 'self' *w.web-platform.test:8000 w*.web-platform.test:8000 'unsafe-inline';
+ask script http://www.web-platform.test:8000/content-security-policy/generic/wildcardHostTestSuceeds.js dynamic -> block script-src-elem
+
+page generic/generic-0_9.sub.html
+meta script-src 'self' web-platform.test:* 'unsafe-inline';
+ask script http://web-platform.test:8001/content-security-policy/generic/wildcardPortTestSuceeds.js dynamic -> allow
+
+page generic/no-default-src.sub.html
+enforce foobar; report-uri  /reporting/resources/report.py?op=put&reportID=1
+ask script http://web-platform.test:8000/content-security-policy/generic/positiveTest.js -> allow
+ask image data:image/png;base64,iVBORw0KGgo= -> allow
+
+page generic/policy-inherited-correctly-by-plznavigate.html
+enforce frame-src 'none'; script-src 'self' 'unsafe-inline'; report-uri /reporting/resources/report.py?op=put&reportID=1
+ask iframe http://web-platform.test:8000/content-security-policy/support/fail.html -> block frame-src
+
+page generic/source-list-wildcard-host-and-port.https.sub.html
+self https://web-platform.test:8443/
+meta connect-src *:*/content-security-policy/support/resource.py
+ask other https://web-platform.test:8443/content-security-policy/support/resource.py?same-origin -> allow
+ask other https://web-platform.test:8444/content-security-policy/support/resource.py?other-port -> allow
+ask other https://not-web-platform.test:8443/content-security-policy/support/resource.py?other-host -> allow
+ask other https://web-platform.test:8443/content-security-policy/support/pass.png -> block connect-src
+
+page generic/src-trailing-dot.sub.any.js
+enforce connect-src http://web-platform.test.:8000
+ask other http://web-platform.test.:8000/ -> allow
+
+page parsing/invalid-directive.html
+meta img-src 'none'; aaa;
+ask image http://web-platform.test:8000/content-security-policy/support/fail.png -> block img-src
+
+page xslt/xslt-strict-dynamic-blocked.html
+enforce script-src 'strict-dynamic' 'nonce-dummy' 'self'
+ask xslt http://web-platform.test:8000/content-security-policy/xslt/support/simple.xsl -> block script-src-elem
+
+page script-src/audioworklet-eval-blocked.https.html
+self https://web-platform.test:8443/
+meta script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask eval | 1+1 -> block script-src
+
+page script-src/eval-allowed-in-report-only-mode-and-sends-report.html
+report script-src 'unsafe-inline' 'self'; report-uri /reporting/resources/report.py?op=put&reportID=1
+ask eval | t.done() -> report script-src
+
+page script-src/eval-allowed-in-report-only-mode.html
+report script-src 'unsafe-inline'
+ask eval | t.done() -> report script-src
+
+page script-src/injected-inline-script-allowed.sub.html
+meta script-src 'self' 'unsafe-inline'; connect-src 'self'
+ask inline-script dynamic | log('Pass 1 of 2'); -> allow
+
+page script-src/injected-inline-script-blocked.sub.html
+meta script-src 'self' 'nonce-abc'; connect-src 'self';
+ask inline-script dynamic | log('Fail'); -> block script-src-elem
+
+page script-src/javascript-window-open-blocked.html
+enforce script-src 'nonce-abc'; report-uri /reporting/resources/report.py?op=put&reportID=1
+meta script-src 'nonce-abc';
+ask javascript | javascript:test(function() { assert_unreached("FAIL")}); -> block script-src-elem
+
+page script-src/nonce-with-trailing-characters-blocked.html
+meta script-src 'nonce-driver' 'nonce-abc'X
+ask inline-script nonce=abc | t.done(); -> block script-src-elem
+ask inline-script nonce=driver | t.done(); -> allow
+
+page script-src/script-src-1_1.html
+meta script-src 'self';
+ask inline-script | t1.done(); -> block script-src-elem
+ask handler | t2.done(); -> block script-src-attr
+
+page script-src/script-src-1_2.html
+meta script-src *;
+ask inline-script | t1.done(); -> block script-src-elem
+ask handler | t2.done(); -> block script-src-attr
+
+page script-src/script-src-1_2_1.html
+meta script-src *;
+ask inline-script dynamic | t1.done(); -> block script-src-elem
+ask handler | t2.done(); -> block script-src-attr
+
+page script-src/script-src-1_3.html
+meta script-src 'self' 'unsafe-inline';
+ask inline-script | inlineRan = true; -> allow
+ask handler | onerrorRan = true; -> allow
+
+page script-src/script-src-1_10.html
+meta default-src 'self' 'unsafe-inline';
+ask script data:text/javascript;charset=utf-8;base64,ZGF0YVNjcmlwdFJhbiA9IHRydWU7 -> block script-src-elem
+
+page script-src/script-src-1_10_1.html
+meta script-src 'self' data:;
+ask script data:text/javascript;charset=utf-8;base64,ZGF0YVNjcmlwdFJhbiA9IHRydWU7 -> allow
+
+page script-src/script-src-1_4.html
+meta script-src 'self' 'unsafe-inline';
+ask eval | evalRan = true; -> block script-src
+
+page script-src/script-src-1_4_1.html
+meta script-src 'self' 'unsafe-inline';
+ask eval | t1.done(); -> block script-src
+
+page script-src/script-src-1_4_2.html
+meta script-src 'self' 'unsafe-inline';
+ask eval | (function anonymous() {}) -> block script-src
+
+page script-src/script-src-event-handler-on-inline-script.html
+meta script-src 'nonce-dummy' 'unsafe-hashes' 'sha256-KMqmvVOJ9XW5OiOAYYYPPTFk+Zj/3KrlSEyqWgqibwU=' <!-- 'window.eventHandlerExecuted = true' --> 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' <!-- empty string -->
+ask handler | window.eventHandlerExecuted = true -> allow
+
+page script-src/script-src-multiple-policies-multiple-hashing-algorithms.html
+enforce script-src 'sha256-EpVP4fTImWaRzBRBw/wrdfLhGTe/1U+CaBP1LNeKUIE=' 'nonce-abc';
+enforce script-src 'sha384-skw7BVxHbmE2umPGMd1kX+ye6qBeHAb875erPoD8ilKv1LkjKR+WFi7N85ORMdhS' 'nonce-abc';
+ask inline-script | executed = true; -> allow
+
+page script-src/script-src-multiple-policies-one-using-hashing-algorithms.html
+enforce script-src 'sha256-EpVP4fTImWaRzBRBw/wrdfLhGTe/1U+CaBP1LNeKUIE=' 'nonce-abc';
+enforce script-src 'self' 'unsafe-inline';
+ask inline-script | executed = true; -> allow
+
+page script-src/script-src-overrides-default-src.sub.html
+meta default-src about:; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self';
+ask inline-script | log('PASS 1 of 2'); -> allow
+ask handler | log('PASS 2 of 2') -> allow
+
+page script-src/script-src-report-only-policy-works-with-external-hash-policy.html
+enforce script-src 'sha256-wIc3KtqOuTFEu6t17sIBuOswgkV406VJvhSk79Gw6U0=' 'nonce-abc'
+report script-src 'nonce-abc';
+ask script http://web-platform.test:8000/content-security-policy/script-src/externalScript.js integrity=sha256-wIc3KtqOuTFEu6t17sIBuOswgkV406VJvhSk79Gw6U0= -> report script-src-elem
+
+page script-src/script-src-report-only-policy-works-with-hash-policy.html
+enforce script-src 'sha256-EpVP4fTImWaRzBRBw/wrdfLhGTe/1U+CaBP1LNeKUIE=' 'nonce-abc'
+report script-src 'nonce-abc';
+ask inline-script | executed = true; -> report script-src-elem
+
+page script-src/script-src-strict_dynamic_and_unsafe_eval_eval.html
+page script-src/script-src-strict_dynamic_and_unsafe_eval_new_function.html
+enforce script-src 'strict-dynamic' 'nonce-dummy' 'unsafe-eval'
+ask eval | evalScriptRan = true; -> allow
+
+page script-src/script-src-strict_dynamic_eval.html
+page script-src/script-src-strict_dynamic_new_function.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+ask eval | evalScriptRan = true; -> block script-src
+
+page script-src/script-src-strict_dynamic_discard_source_expressions.html
+enforce script-src 'self' 'strict-dynamic' 'nonce-dummy'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js -> block script-src-elem
+
+page script-src/script-src-strict_dynamic_double_policy_different_nonce.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+enforce script-src 'nonce-dummy' 'nonce-dummy2'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js dynamic -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js nonce=dummy2 dynamic -> allow
+
+page script-src/script-src-strict_dynamic_double_policy_honor_source_expressions.sub.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+enforce script-src 'self' 'nonce-dummy'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js dynamic -> allow
+ask script http://www2.web-platform.test:8000/nonexisting.js dynamic -> block script-src-elem
+
+page script-src/script-src-strict_dynamic_double_policy_report_only.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+report script-src 'none'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js dynamic -> report script-src-elem
+
+page script-src/script-src-strict_dynamic_hashes.html
+enforce script-src 'strict-dynamic' 'nonce-dummy' 'sha256-yU6Q7nD1TCBB9JvY06iIJ8ONLOPU4g8ml5JCDgXkv+M=' 'sha256-EEoi70frWHkGFhK51NVIJkXpq72aPxSCNZEow37ZmRA=' 'sha256-wIc3KtqOuTFEu6t17sIBuOswgkV406VJvhSk79Gw6U0='
+ask inline-script | \n        hashScriptRan = true;\n     -> allow
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/script-src/externalScript.js integrity=sha256-wIc3KtqOuTFEu6t17sIBuOswgkV406VJvhSk79Gw6U0= -> allow
+
+page script-src/script-src-strict_dynamic_in_img-src.html
+enforce img-src 'strict-dynamic' 'self'
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page script-src/script-src-strict_dynamic_javascript_uri.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+ask javascript | javascript:javascriptUriScriptRan = true; -> block script-src-elem
+
+page script-src/script-src-strict_dynamic_meta_tag.html
+meta script-src 'strict-dynamic' 'nonce-dummy'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js nonce=wrong dynamic -> allow
+ask inline-script dynamic | ran = true; -> allow
+
+page script-src/script-src-strict_dynamic_non_parser_inserted.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js nonce=wrong dynamic -> allow
+ask inline-script dynamic | ran = true; -> allow
+
+page script-src/script-src-strict_dynamic_non_parser_inserted_incorrect_nonce.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+ask inline-script nonce=wrong | ran = true; -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js nonce=wrong -> block script-src-elem
+
+page script-src/script-src-strict_dynamic_non_parser_inserted_module.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedModule.js dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedModule.js nonce=wrong dynamic -> allow
+
+page script-src/script-src-strict_dynamic_parser_inserted.html
+enforce script-src 'Strict-Dynamic' 'nonce-dummy'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js -> block script-src-elem
+ask inline-script | ran = true; -> block script-src-elem
+
+page script-src/script-src-strict_dynamic_parser_inserted_error_event.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js -> block script-src-elem
+ask inline-script | ran = true; -> block script-src-elem
+
+page script-src/script-src-strict_dynamic_parser_inserted_correct_nonce.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedScript.js nonce=dummy -> allow
+ask inline-script nonce=dummy | ran = true; -> allow
+
+page script-src/script-src-strict_dynamic_parser_inserted_module.html
+page script-src/script-src-strict_dynamic_modulepreload_parser_inserted_module.html
+enforce script-src 'strict-dynamic' 'nonce-dummy'
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedModule.js -> block script-src-elem
+
+page script-src/script-src-strict_dynamic_parser_inserted_module_empty_hash.html
+enforce script-src 'strict-dynamic' 'nonce-dummy' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedModule.js -> block script-src-elem
+
+page script-src/script-src-strict_dynamic_modulepreload_integrity_mismatch.html
+enforce script-src 'strict-dynamic' 'nonce-dummy' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-Qnq3bhwJtto8DTecKtmSkKCTrezkHSbQGe6cuUreyVc='
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedModule.js -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedModule.js integrity=dummy -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedModule.js integrity=sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/script-src/simpleSourcedModule.js integrity=sha256-Qnq3bhwJtto8DTecKtmSkKCTrezkHSbQGe6cuUreyVc= -> allow
+
+page script-src/script-src-strict_dynamic_worker.https.html
+page script-src/script-src-strict_dynamic_worker-importScripts.https.html
+self https://web-platform.test:8443/
+meta script-src 'nonce-abc' 'strict-dynamic'
+ask worker https://web-platform.test:8443/content-security-policy/support/ping.js dynamic -> allow
+ask sharedworker https://web-platform.test:8443/content-security-policy/support/ping.js dynamic -> allow
+ask serviceworker https://web-platform.test:8443/content-security-policy/support/ping.js dynamic -> allow
+
+page script-src/script-src-wildcards-disallowed.html
+meta script-src 'nonce-nonce' *; connect-src 'self';
+ask script data:application/javascript, dynamic -> block script-src-elem
+ask script blob:http://web-platform.test:8000/1 dynamic -> block script-src-elem
+ask script filesystem:http://web-platform.test:8000/temporary/x.js dynamic -> block script-src-elem
+
+page script-src/scripthash-allowed.sub.html
+meta script-src 'self' 'nonce-abc' 'sha256-IFmozo9WnnsMXVl/Ka8XzJ3Nd8yzS2zA2ME0mwtd+Ck=' 'sha256-jSpTmJKcrnHttKdYM/wCCDJoQY5tdSxNf7zd2prwFfI=' 'sha256-qbgA2XjB2EZKjn/UmK7v/K77t+fvfxA89QT/K9qPNyE=' 'sha256-K+7X5Ip3msvRvyQzf6fkrWZziuhaUIee1aLnlP5nX10='; connect-src 'self';
+ask inline-script | \n        alert_assert('PASS (1/4)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (2/4)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (3/4)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (4/4)');\n\n     -> allow
+
+page script-src/scripthash-base64url-converts-to-base64.sub.html
+meta script-src 'self' 'sha256-fRoLYKuwZQJxt6FZolBE1MyQUsKFOnlf-uj65N-txt0=' 'sha384-vw3Q67p46tF_mKt4v6VDRTLv5Nre_boyQqppYghZpZmuy7po_KT4WSj2PF6VpNiS' 'nonce-EDNnf03nceIOfn39fn3e9h3sdfa'
+ask inline-script | \n        alert_assert('PASS (1/2)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (2/2)');\n\n     -> allow
+
+page script-src/scripthash-basic-blocked-error-event.html
+meta script-src 'self' 'sha256-deadbeef'
+ask inline-script | ran = true; -> block script-src-elem
+
+page script-src/scripthash-basic-blocked.sub.html
+meta script-src 'self' 'nonce-abc' 'sha256-3iveTSiUbmzN7COYvdDwyaXXzJ3SrjKlTaOvQ/GdRpo=' 'sha256-EgE/bwVJ+ZLL9F5hNjDqD4C7nlFFrdDaKeNIJ2cUem4='; connect-src 'self';
+ask inline-script | \n        alert_assert('PASS (1/1)');\n\n     -> allow
+ask inline-script | \n        alert_assert('FAIL (1/4)');\n\n     -> block script-src-elem
+ask inline-script | \n        alert_assert('FAIL (4/4)');\n\n     -> block script-src-elem
+
+page script-src/scripthash-case-insensitive.sub.html
+meta script-src 'self' 'SHA256-VCOfB9NQbtW8/s+T7yizqn0dz0Ipt5krwH9BPUaXJTA=' 'SHA384-efOmACJwOYjUewZJTpktK4Kxl9spgncVwxok9DaIBIMN2zBzwxDni19L5uHkIX3E' 'SHA512-t9CmeiAGRym+Wsi8F+5TV1QEjcbFppf7ONB9HUTOs5pMLUy3BQCmASwXD/VKl0B5QytTTJawA2IhVvoebs7Gyg==' 'sHa256-BPe1cNQpEQoucXTYM91Ku9xnHT/BZXMOeOFeMZTPWis=' 'shA384-qNmIi2ya4g29IbFyUBBPFJ5BdkW43bygT/MrFSoe7o/ALn+a3iJDkssigmMHQ4J0' 'Sha512-GuQbQFeVHDBySntDnOpbrNCe4xwjLhnnaVRAGz5JAnYK9pj0vOEAkmKgzNJApgufV3r37DE7Derx5DGUmqkukg==' 'nonce-EDNnf03nceIOfn39fn3e9h3sdfa'
+ask inline-script | \n        alert_assert('PASS (1/6)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (2/6)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (3/6)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (4/6)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (5/6)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (6/6)');\n\n     -> allow
+
+page script-src/scripthash-changed-1.html
+meta script-src 'self' 'nonce-abc' 'sha256-sI+xsvqqUw0LQQGgsgkYoXKWhlGgaCqsqVbPx0Z2A4s='
+ask inline-script | log1 += 'scr1 at #prepare-a-script'; -> allow
+
+page script-src/scripthash-changed-2.html
+meta script-src 'self' 'nonce-abc' 'sha256-3AdhWTFuyxSUPxmqpTJaFRx3R5WNcyGw57lFoj1rTXw='
+ask inline-script | log2 += 'scr2 at #prepare-a-script'; -> block script-src-elem
+
+page script-src/scripthash-default-src.sub.html
+meta default-src 'self' 'nonce-abc' 'sha256-sc3CeiHrlck5tH2tTC4MnBYFnI9D5zp8f9odqnmGQjE='; connect-src 'self';
+ask inline-script | done(); -> allow
+
+page script-src/scripthash-ignore-unsafeinline.sub.html
+meta script-src 'self' 'unsafe-inline' 'sha256-3iveTSiUbmzN7COYvdDwyaXXzJ3SrjKlTaOvQ/GdRpo=' 'sha256-EgE/bwVJ+ZLL9F5hNjDqD4C7nlFFrdDaKeNIJ2cUem4=' 'sha256-lxHfHAe5I15v8qaArcZ5WiKmLU4CjV+3tJeQUqSIWBk='; connect-src 'self';
+ask inline-script | \n        alert_assert('PASS (1/1)');\n\n     -> allow
+ask inline-script | \n        alert_assert('FAIL (1/1)');\n\n     -> block script-src-elem
+
+page script-src/scripthash-unicode-normalization.sub.html
+meta script-src 'self' 'nonce-nonceynonce' 'sha256-9UFeeZbvnMa0tLNu76v96T4Hh+UtDWHm2lPQJoTWb9c='; connect-src 'self';
+ask inline-script | window.finish('Å'); -> allow
+ask inline-script | window.finish('Å'); -> block script-src-elem
+
+page script-src/scriptnonce-allowed.sub.html
+meta script-src 'self' 'nonce-noncynonce' 'nonce-noncy+/nonce='; connect-src 'self';
+ask inline-script nonce=noncynonce | x -> allow
+ask inline-script nonce=noncy+/nonce= | x -> allow
+
+page script-src/scriptnonce-and-scripthash.sub.html
+meta script-src 'self' 'sha256-LS8v1E1Ff0Hc8FobgWKNKY3sbW4rljPlZNQHyyutfKU=' 'nonce-nonceynonce'; connect-src 'self';
+ask inline-script nonce=nonceynonce | \n        alert_assert('PASS (1/3)');\n\n     -> allow
+ask inline-script | \n        alert_assert('PASS (2/3)');\n\n     -> allow
+ask inline-script | \n        alert_assert('FAIL (1/2)');\n\n     -> block script-src-elem
+ask inline-script nonce=notanonce | \n        alert_assert('FAIL (2/2)');\n\n     -> block script-src-elem
+
+page script-src/scriptnonce-basic-blocked.sub.html
+meta script-src 'self' 'nonce-noncynonce'; connect-src 'self';
+ask inline-script nonce=noncynonce | x -> allow
+ask inline-script nonce=noncynonce%20noncynonce | x -> block script-src-elem
+ask inline-script nonce=noncynonceno? | x -> block script-src-elem
+
+page script-src/scriptnonce-changed-1.html
+meta script-src 'self' 'nonce-abc' 'sha256-deadbeef'
+ask inline-script nonce=abc | log1 += 'scr1 executed'; -> allow
+
+page script-src/scriptnonce-changed-2.html
+meta script-src 'self' 'nonce-abc' 'sha256-deadbeef'
+ask inline-script nonce=wrong | log2 += 'scr2 executed'; -> block script-src-elem
+
+page script-src/scriptnonce-ignore-unsafeinline.sub.html
+meta script-src 'self' 'unsafe-inline' 'nonce-noncynonce' 'nonce-noncy+/nonce=' 'unsafe-inline'; connect-src 'self';
+ask inline-script nonce=noncynonce | x -> allow
+ask inline-script nonce=noncy+/nonce= | x -> allow
+ask inline-script | x -> block script-src-elem
+
+page script-src/scriptnonce-redirect.sub.html
+meta script-src 'self' 'unsafe-inline' 'nonce-noncynonce'; connect-src 'self';
+ask script http://web-platform.test:8000/content-security-policy/support/alert-pass.js nonce=noncynonce from=http://web-platform.test:8000/common/redirect.py -> allow
+
+page script-src/scriptnonce-specified-source.sub.html
+enforce script-src web-platform.test:8000 'nonce-specified'
+ask script http://web-platform.test:8000/content-security-policy/script-src/nonced.js nonce=notspecified dynamic -> allow
+ask script http://web-platform.test:8000/content-security-policy/script-src/nonced.js nonce=specified dynamic -> allow
+
+page script-src/worker-eval-blocked.sub.html
+page script-src/worker-function-function-blocked.sub.html
+meta script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask eval | 1+1 -> block script-src
+
+page script-src-attr-elem/script-src-attr-allowed-src-blocked.html
+meta script-src-attr 'unsafe-inline'; script-src 'nonce-abc';
+ask handler | t.done() -> allow
+
+page script-src-attr-elem/script-src-attr-blocked-src-allowed.html
+meta script-src-attr 'none'; script-src 'unsafe-inline' 'self';
+ask handler | t.done() -> block script-src-attr
+
+page script-src-attr-elem/script-src-elem-allowed-attr-blocked.html
+meta script-src-elem 'self' 'unsafe-inline'; script-src-attr 'none';
+ask handler | t.done() -> block script-src-attr
+ask inline-script | t1.done(); -> allow
+
+page script-src-attr-elem/script-src-elem-allowed-src-blocked.html
+meta script-src-elem 'nonce-abc' 'nonce-def'; script-src 'nonce-abc';
+ask inline-script nonce=def | t.done(); -> allow
+
+page script-src-attr-elem/script-src-elem-blocked-attr-allowed.html
+meta script-src-elem 'nonce-abc' 'self'; script-src-attr 'unsafe-inline'
+ask inline-script | t.done(); -> block script-src-elem
+ask handler | t1.done() -> allow
+
+page script-src-attr-elem/script-src-elem-blocked-src-allowed.html
+meta script-src-elem 'nonce-abc'; script-src 'nonce-abc' 'nonce-def';
+ask inline-script nonce=def | t.done(); -> block script-src-elem
+
+page script-src-attr-elem/strict-dynamic-elem-allowed-src-blocked.html
+meta script-src-elem 'strict-dynamic' 'nonce-abc'; script-src 'nonce-abc';
+ask script http://web-platform.test:8000/content-security-policy/script-src-attr-elem/support/t_done.js dynamic -> allow
+
+page script-src-attr-elem/strict-dynamic-elem-blocked-src-allowed.sub.html
+meta script-src 'strict-dynamic' 'nonce-abc'; script-src-elem 'nonce-abc';
+ask script http://web-platform.test:8000/content-security-policy/script-src-attr-elem/support/t_fail.js dynamic -> block script-src-elem
+
+page style-src/import-style-allowed.sub.html
+meta style-src 'unsafe-inline' 'self'; script-src http://web-platform.test:8000/resources/testharness.js http://web-platform.test:8000/resources/testharnessreport.js 'unsafe-inline' 'unsafe-inline'; connect-src 'self';
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/allowed.css -> allow
+
+page style-src/import-style-blocked.sub.html
+meta style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/blocked.css -> block style-src-elem
+
+page style-src/injected-inline-style-allowed.sub.html
+meta style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask inline-style | #content { margin-left: 2px; } -> allow
+
+page style-src/inline-style-allowed.sub.html
+meta style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-inline'; connect-src 'self';
+ask inline-style | #content { margin-left: 2px; } -> allow
+
+page style-src/style-src-injected-inline-style-allowed.html
+meta script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'
+ask inline-style | #content { margin-left: 2px; } -> allow
+
+page style-src/style-src-inline-style-allowed.html
+meta style-src 'unsafe-inline';
+ask inline-style | #content { margin-left: 2px; } -> allow
+
+page style-src/injected-inline-style-blocked.sub.html
+meta style-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask inline-style | #content { margin-left: 2px; } -> block style-src-elem
+
+page style-src/inline-style-blocked.sub.html
+meta style-src 'none'; script-src 'self' 'unsafe-inline'
+ask inline-style | #content { margin-left: 2px; } -> block style-src-elem
+
+page style-src/style-src-injected-inline-style-blocked.html
+meta script-src 'self' 'unsafe-inline'; style-src 'self'
+ask inline-style | #content { margin-left: 2px; } -> block style-src-elem
+
+page style-src/style-src-inline-style-blocked.html
+meta style-src 'self';
+ask inline-style | #content { margin-left: 2px; } -> block style-src-elem
+
+page style-src/inline-style-attribute-allowed.sub.html
+meta style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-inline'; connect-src 'self';
+ask style-attribute | margin-left: 2px -> allow
+
+page style-src/style-src-inline-style-attribute-allowed.html
+meta script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
+ask style-attribute | margin-left: 2px -> allow
+
+page style-src/inline-style-attribute-blocked.sub.html
+meta style-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-inline'; connect-src 'self';
+ask style-attribute | background-color: blue; -> block style-src-attr
+
+page style-src/inline-style-attribute-on-html.sub.html
+meta style-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'
+ask style-attribute | background-color: blue; -> block style-src-attr
+
+page style-src/style-src-inline-style-attribute-blocked.html
+meta script-src 'self' 'unsafe-inline'; style-src 'self';
+ask style-attribute | background-color: blue; -> block style-src-attr
+
+page style-src/inline-style-allowed-while-cloning-objects.sub.html
+meta style-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask style-attribute | background-color: blue; -> block style-src-attr
+
+page style-src/style-src-attr-blocked-createhtmldocument-adopt.html
+page style-src/style-src-attr-blocked-domparser-adopt.html
+page style-src/style-src-attr-blocked-template-move.html
+meta style-src-attr 'none'
+ask style-attribute | background-color: green -> block style-src-attr
+
+page style-src/style-allowed.sub.html
+meta style-src *; script-src 'self' 'unsafe-inline' 'unsafe-inline'; connect-src 'self';
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/style-src.css -> allow
+
+page style-src/style-src-star-allowed.html
+meta style-src *;
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/style-src.css -> allow
+
+page style-src/style-blocked.html
+meta style-src 'none'
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/style-src.css -> block style-src-elem
+
+page style-src/style-src-none-blocked.html
+meta style-src 'none';
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/style-src.css -> block style-src-elem
+
+page style-src/style-src-error-event-fires.html
+meta style-src 'none';
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/style-src.css -> block style-src-elem
+ask inline-style | #content { margin-left: 2px; } -> block style-src-elem
+
+page style-src/style-src-hash-allowed.html
+meta style-src 'sha256-7kQ1KhZCpEzWtsa0RSpbIL7FU3kPNhE3IJMaNeTclMU=' 'sha384-OliBBQtittDq3qDaEttMlHG1viNf50PLjSlvXirHZHpeKApMClrTJz+7VB5RTWdN' 'sha512-4/SpqCV0WGbb2QZXBViFlnms4M0I+aUGg9/tIhr10twU89nlMSBLOhi3cVli39kyBZbUAlzk9xcVTMy+JDY+VA=='
+ask inline-style | #content1 { margin-left: 2px; } -> allow
+ask inline-style | #content2 { margin-left: 2px; } -> allow
+ask inline-style | #content3 { margin-left: 2px; } -> allow
+
+page style-src/style-src-hash-default-src-allowed.html
+meta script-src 'self' 'unsafe-inline'; default-src 'sha256-7kQ1KhZCpEzWtsa0RSpbIL7FU3kPNhE3IJMaNeTclMU=' 'sha384-OliBBQtittDq3qDaEttMlHG1viNf50PLjSlvXirHZHpeKApMClrTJz+7VB5RTWdN' 'sha512-4/SpqCV0WGbb2QZXBViFlnms4M0I+aUGg9/tIhr10twU89nlMSBLOhi3cVli39kyBZbUAlzk9xcVTMy+JDY+VA=='
+ask inline-style | #content1 { margin-left: 2px; } -> allow
+ask inline-style | #content2 { margin-left: 2px; } -> allow
+ask inline-style | #content3 { margin-left: 2px; } -> allow
+
+page style-src/style-src-hash-blocked.html
+meta style-src 'sha256-7kQ1KhZCpEzWtsa0RSpbIL7FU3kPNhE3IJMaNeTclMU='
+ask inline-style | #content1 { margin-left: 2px; } -> allow
+ask inline-style | #content2 { margin-left: 2px; } -> block style-src-elem
+
+page style-src/style-src-hash-case-insensitive.html
+meta style-src 'SHA256-7kQ1KhZCpEzWtsa0RSpbIL7FU3kPNhE3IJMaNeTclMU=' 'SHA384-OliBBQtittDq3qDaEttMlHG1viNf50PLjSlvXirHZHpeKApMClrTJz+7VB5RTWdN' 'SHA512-4/SpqCV0WGbb2QZXBViFlnms4M0I+aUGg9/tIhr10twU89nlMSBLOhi3cVli39kyBZbUAlzk9xcVTMy+JDY+VA==' 'sHa256-7+4S4EQgq4w2e2BwX1xnE3sW12GIuGqtQRYDLLhOyaE=' 'shA384-YmZjKJCd/pjU8gq/sFCON/NHfkHLAZqI0a4JxyX67Ark36qJAvPnEWACZrZlhR62' 'Sha512-/fwXanQOq033J+QFjepcRHT0DDD6fsQJGvoeBjpEM2PBV9ETzYYGXdkwH+TMqfiRnYsHAa/sPqQd2W4FoYYlOw=='
+ask inline-style | #content1 { margin-left: 2px; } -> allow
+ask inline-style | #content2 { margin-left: 2px; } -> allow
+ask inline-style | #content3 { margin-left: 2px; } -> allow
+ask inline-style | #content4 { margin-left: 2px; } -> allow
+ask inline-style | #content5 { margin-left: 2px; } -> allow
+ask inline-style | #content6 { margin-left: 2px; } -> allow
+
+page style-src/style-src-imported-style-blocked.html
+meta style-src 'self';
+ask style http://www1.web-platform.test:8000/content-security-policy/style-src/resources/style-src.css -> block style-src-elem
+
+page style-src/style-src-injected-stylesheet-blocked.sub.html
+meta script-src 'self' 'unsafe-inline'; style-src 'self';
+ask style http://www1.web-platform.test:8000/content-security-policy/style-src/resources/style-src.css -> block style-src-elem
+
+page style-src/style-src-injected-stylesheet-allowed.sub.html
+meta script-src 'self' 'unsafe-inline'; style-src http://www1.web-platform.test:8000;
+ask style http://www1.web-platform.test:8000/content-security-policy/style-src/resources/style-src.css -> allow
+
+page style-src/style-src-imported-style-allowed.sub.html
+meta style-src 'self' http://www1.web-platform.test:8000
+ask style http://www1.web-platform.test:8000/content-security-policy/style-src/resources/style-src.css -> allow
+
+page style-src/style-src-injected-inline-style-allowed-with-content-hash.html
+meta style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='; script-src 'self' 'unsafe-inline'
+ask inline-style |  -> allow
+
+page style-src/style-src-inline-style-nonce-allowed.html
+meta style-src 'nonce-nonceynonce';
+ask inline-style nonce=nonceynonce | #content { margin-left: 2px; } -> allow
+
+page style-src/style-src-inline-style-nonce-blocked-error-event.html
+meta style-src 'nonce-nonceynonce';
+ask inline-style nonce=not-nonceynonce | #content { margin-left: 2px; } -> block style-src-elem
+
+page style-src/style-src-inline-style-nonce-blocked.html
+meta style-src 'self' 'nonce-nonceynonce'
+ask inline-style nonce=not-nonceynonce | #content { margin-left: 2px; } -> block style-src-elem
+
+page style-src/style-src-multiple-policies-multiple-hashing-algorithms.html
+enforce style-src 'sha256-rB6kiow2O3eFUeTNyyLeK3wV0+l7vNB90J1aqllKvjg='; script-src 'unsafe-inline' 'self'; report-uri /reporting/resources/report.py?op=put&reportID=1
+enforce style-src 'sha384-DAShdG5sejEaOdWfT+TQMRP5mHssKiUNjFggNnElIvIoj048XQlacVRs+za2AM1a'; script-src 'unsafe-inline' 'self'; report-uri /reporting/resources/report.py?op=put&reportID=1
+ask inline-style | p {color:blue;} -> allow
+
+page style-src/style-src-stylesheet-nonce-allowed.html
+meta style-src 'nonce-nonceynonce';
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/style-src.css nonce=nonceynonce -> allow
+
+page style-src/style-src-stylesheet-nonce-blocked.html
+meta style-src 'nonce-nonceynonce';
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/style-src.css nonce=not-nonceynonce -> block style-src-elem
+
+page style-src/stylehash-allowed.sub.html
+meta style-src 'self' 'sha256-pAKi9r4/WB7fHydbE3F3t8i8602ij2JN8zHJpL2T5BM=' 'sha256-hndjYvzUzy2Ykuad81Cwsl1FOXX/qYs/aDVyUyNZwBw=' 'sha384-bSVm1i3sjPBRM4TwZtYTDjk9JxZMExYHWbFmP1SxDhJH4ue0Wu9OPOkY5hcqRcSt' 'sha512-440MmBLtj9Kp5Bqloogn9BqGDylY8vFsv5/zXL1zH2fJVssCoskRig4gyM+9KqwvCSapSz5CVoUGHQcxv43UQg=='; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask inline-style | p#p1 { color: green; } -> allow
+ask inline-style | p#p2 { color: green; } -> allow
+ask inline-style | p#p3 { color: green; } -> allow
+ask inline-style | p#p4 { color: green; } -> allow
+
+page style-src/stylehash-basic-blocked.sub.html
+meta style-src 'self' 'sha256-FSRZotz4y83Ib8ZaoVj9eXKaeWXVUawM8zAPfYeYySs='; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask inline-style | p { color: green; } -> allow
+ask inline-style | p { color: red; } -> block style-src-elem
+ask inline-style | p { color: purple; } -> block style-src-elem
+ask inline-style | p { color: blue; } -> block style-src-elem
+
+page style-src/stylehash-default-src.sub.html
+meta default-src 'self' 'sha256-SXMrww9+PS7ymkxYbv91id+HfXeO7p1uCY0xhNb4MIw='; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask inline-style | p#p { color: green; } -> allow
+
+page style-src/stylenonce-allowed.sub.html
+meta style-src 'self' 'nonce-noncynonce' 'nonce-noncy+/nonce='; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask inline-style nonce=noncynonce | x -> allow
+ask inline-style nonce=noncy+/nonce= | x -> allow
+ask inline-style | x -> block style-src-elem
+
+page style-src/stylenonce-blocked.sub.html
+meta style-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask inline-style nonce=noncynonce | x -> block style-src-elem
+
+page style-src-attr-elem/style-src-attr-allowed-src-blocked.html
+meta style-src-attr 'unsafe-inline'; style-src 'none';
+ask style-attribute | background: green -> allow
+
+page style-src-attr-elem/style-src-attr-blocked-src-allowed.html
+meta style-src-attr 'none'; style-src 'unsafe-inline';
+ask style-attribute | background: green -> block style-src-attr
+
+page style-src-attr-elem/style-src-elem-allowed-attr-blocked.html
+meta style-src-elem 'unsafe-inline'; style-src-attr 'none';
+ask style-attribute | background: green -> block style-src-attr
+ask inline-style | x -> allow
+
+page style-src-attr-elem/style-src-elem-allowed-src-blocked-link.html
+meta style-src 'none'; style-src-elem 'self'
+ask style http://web-platform.test:8000/content-security-policy/style-src/resources/allowed.css -> allow
+
+page style-src-attr-elem/style-src-elem-allowed-src-blocked.html
+meta style-src-elem 'unsafe-inline'; style-src 'none';
+ask inline-style | x -> allow
+
+page style-src-attr-elem/style-src-elem-blocked-attr-allowed.html
+meta style-src-elem 'none'; script-src-attr 'unsafe-inline'
+ask style-attribute | background: green -> allow
+ask inline-style | x -> block style-src-elem
+
+page style-src-attr-elem/style-src-elem-blocked-src-allowed.html
+meta style-src-elem 'none'; style-src 'unsafe-inline';
+ask inline-style | x -> block style-src-elem
+
+page unsafe-hashes/javascript_src_allowed-href.html
+meta script-src 'unsafe-hashes' 'nonce-abc' 'sha256-l0Wxf12cHMZT6UQ2zsQ7AcFSb6Y198d37Ki8zWITecM=';
+ask javascript | javascript:navigated(); -> allow
+
+page unsafe-hashes/javascript_src_allowed-href_blank-script-src-attr.html
+meta script-src-attr 'unsafe-hashes' 'nonce-abc' 'sha256-N5bidCKdNO1nSPa1G7MdL6S7Y7MKZ7UMIS/40JBMSe4=';
+ask javascript | javascript:opener.navigated(); -> allow
+
+page unsafe-hashes/javascript_src_allowed-href_blank-script-src-elem.html
+meta script-src-elem 'unsafe-hashes' 'nonce-abc' 'sha256-N5bidCKdNO1nSPa1G7MdL6S7Y7MKZ7UMIS/40JBMSe4=';
+ask javascript | javascript:opener.navigated(); -> allow
+
+page unsafe-hashes/javascript_src_allowed-href_blank.html
+meta script-src 'unsafe-hashes' 'nonce-abc' 'sha256-N5bidCKdNO1nSPa1G7MdL6S7Y7MKZ7UMIS/40JBMSe4=';
+ask javascript | javascript:opener.navigated(); -> allow
+
+page unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-href_blank-script-src-attr.html
+meta script-src-attr 'nonce-abc' 'sha256-N5bidCKdNO1nSPa1G7MdL6S7Y7MKZ7UMIS/40JBMSe4=';
+ask javascript | javascript:opener.navigated(); -> allow
+
+page unsafe-hashes/javascript_src_denied_wrong_hash-href_blank-script-src-attr.html
+meta script-src-attr 'unsafe-hashes' 'nonce-abc' 'sha256-wrongwrongwrongwrongwrongwrongwrongwrongwro=';
+ask javascript | javascript:opener.navigated(); -> allow
+
+page unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-href.html
+meta script-src 'nonce-abc' 'sha256-l0Wxf12cHMZT6UQ2zsQ7AcFSb6Y198d37Ki8zWITecM=';
+ask javascript | javascript:navigated(); -> block script-src-elem
+
+page unsafe-hashes/javascript_src_denied_wrong_hash-href.html
+meta script-src 'unsafe-hashes' 'nonce-abc' 'sha256-wrongwrongwrongwrongwrongwrongwrongwrongwro=';
+ask javascript | javascript:navigated(); -> block script-src-elem
+
+page unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-href_blank-script-src-elem.html
+meta script-src-elem 'nonce-abc' 'sha256-N5bidCKdNO1nSPa1G7MdL6S7Y7MKZ7UMIS/40JBMSe4=';
+ask javascript | javascript:opener.navigated(); -> block script-src-elem
+
+page unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-href_blank.html
+meta script-src 'nonce-abc' 'sha256-N5bidCKdNO1nSPa1G7MdL6S7Y7MKZ7UMIS/40JBMSe4=';
+ask javascript | javascript:opener.navigated(); -> block script-src-elem
+
+page unsafe-hashes/javascript_src_denied_wrong_hash-href_blank-script-src-elem.html
+meta script-src-elem 'unsafe-hashes' 'nonce-abc' 'sha256-wrongwrongwrongwrongwrongwrongwrongwrongwro=';
+ask javascript | javascript:opener.navigated(); -> block script-src-elem
+
+page unsafe-hashes/javascript_src_denied_wrong_hash-href_blank.html
+meta script-src 'unsafe-hashes' 'nonce-abc' 'sha256-wrongwrongwrongwrongwrongwrongwrongwrongwro=';
+ask javascript | javascript:opener.navigated(); -> block script-src-elem
+
+page unsafe-hashes/javascript_src_allowed-window_open.html
+meta script-src 'unsafe-hashes' 'nonce-abc' 'sha256-IIiAJ8UuliU8o1qAv6CV4P3R8DeTf/v3MrsCwXW171Y=';
+ask javascript | javascript:opener.postMessage('pass', '*') -> allow
+
+page unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-window_open.html
+meta script-src 'nonce-abc' 'sha256-IIiAJ8UuliU8o1qAv6CV4P3R8DeTf/v3MrsCwXW171Y=';
+ask javascript | javascript:opener.postMessage('pass', '*') -> block script-src-elem
+
+page unsafe-hashes/javascript_src_denied_wrong_hash-window_open.html
+meta script-src 'unsafe-hashes' 'nonce-abc' 'sha256-VjH6k67F4kobUnNDOBE85QiJ9cuZMiYT6desKXvezVg=';
+ask javascript | javascript:opener.postMessage('pass', '*') -> block script-src-elem
+
+page unsafe-hashes/script_event_handlers_allowed.html
+meta script-src 'unsafe-hashes' 'nonce-abc' 'sha256-wmuLCpoj8EMqfQlPnt5NIMgKkCK62CxAkAiewI0zZps='; img-src *;
+ask handler | t1.done(); -> allow
+
+page unsafe-hashes/script_event_handlers_denied_missing_unsafe_hashes.html
+meta script-src 'nonce-abc' 'sha256-Cb9N8BP42Neca22vQ9VaXlPU8oPF8HPxZHxRVcnLZJ4='; img-src *;
+ask handler | t1.done(); -> block script-src-attr
+
+page unsafe-hashes/script_event_handlers_denied_wrong_hash.html
+meta script-src 'unsafe-hashes' 'nonce-abc' 'sha256-thisdoesnotmatch'; img-src *;
+ask handler | t1.done(); -> block script-src-attr
+
+page unsafe-hashes/style_attribute_allowed.html
+meta img-src *; style-src 'unsafe-hashes' 'sha256-S0VSqEOmzmyOifPfat2sJ7ELOgkldAEbaXlvi5iMqjc=';
+ask style-attribute | background: green -> allow
+
+page unsafe-hashes/style_attribute_denied_missing_unsafe_hashes.html
+meta img-src *; style-src 'sha256-S0VSqEOmzmyOifPfat2sJ7ELOgkldAEbaXlvi5iMqjc=';
+ask style-attribute | background: green -> block style-src-attr
+
+page unsafe-hashes/style_attribute_denied_wrong_hash.html
+meta img-src *; style-src 'unsafe-hashes' 'sha256-UI8QfroYhb0WX073XBuM+RTPntpjZfkyFLsMw5vQfd0=';
+ask style-attribute | background: green -> block style-src-attr
+
+page unsafe-eval/eval-blocked-in-about-blank-iframe.html
+meta script-src 'self' 'unsafe-inline';
+ask eval | log('FAIL') -> block script-src
+
+page unsafe-eval/eval-blocked.sub.html
+page unsafe-eval/eval-scripts-setInterval-blocked.sub.html
+page unsafe-eval/eval-scripts-setTimeout-blocked.sub.html
+page unsafe-eval/function-constructor-blocked.sub.html
+page unsafe-eval/eval-blocked-and-sends-report.sub.html
+meta script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask eval | log('FAIL') -> block script-src
+
+page unsafe-eval/eval-scripts-setTimeout-setInterval-blocked-no-exception.html
+meta script-src 'self' 'unsafe-inline' 'report-sample'
+ask eval | log('FAIL') -> block script-src
+
+page unsafe-eval/eval-scripts-setTimeout-setInterval-cross-realm.html
+meta script-src 'self' 'unsafe-inline'
+ask eval | log('FAIL') -> block script-src
+
+page unsafe-eval/eval-scripts-setInterval-allowed.sub.html
+page unsafe-eval/eval-scripts-setTimeout-allowed.sub.html
+page unsafe-eval/function-constructor-allowed.sub.html
+page unsafe-eval/eval-allowed.sub.html
+meta script-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self';
+ask eval | log('PASS') -> allow
+
+page unsafe-eval/eval-scripts-setTimeout-setInterval-report-only.html
+report script-src 'self' 'unsafe-inline' 'report-sample'
+ask eval | void 0 -> report script-src
+
+page wasm-unsafe-eval/default-src-blocks-wasm-streaming.any.js
+page wasm-unsafe-eval/default-src-blocks-wasm.any.js
+page wasm-unsafe-eval/script-src-spv-asynch.any.js
+enforce default-src 'self' 'unsafe-inline'
+ask wasm -> block script-src
+
+page wasm-unsafe-eval/script-src-blocks-wasm-streaming.any.js
+page wasm-unsafe-eval/script-src-blocks-wasm.any.js
+enforce script-src 'self' 'unsafe-inline'
+ask wasm -> block script-src
+
+page wasm-unsafe-eval/default-src-unsafe-eval-allows-wasm.any.js
+enforce default-src 'self' 'unsafe-inline' 'unsafe-eval'
+ask wasm -> allow
+
+page wasm-unsafe-eval/default-src-wasm-unsafe-eval-allows-wasm.any.js
+enforce default-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'
+ask wasm -> allow
+
+page wasm-unsafe-eval/script-src-unsafe-eval-allows-wasm.any.js
+enforce script-src 'self' 'unsafe-inline' 'unsafe-eval'
+ask wasm -> allow
+
+page wasm-unsafe-eval/script-src-wasm-unsafe-eval-allows-wasm.any.js
+enforce script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'
+ask wasm -> allow
+
+page frame-ancestors/frame-ancestors-nested-cross-in-cross-none-block.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors 'none'
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-cross-in-cross-self-block.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors 'self'
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-cross-in-cross-star-allow.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors *
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-nested-cross-in-cross-url-allow.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors http://web-platform.test:8000 http://not-web-platform.test:8000
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-nested-cross-in-cross-url-block.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors http://not-web-platform.test:8000
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-cross-in-same-none-block.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors 'none'
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-cross-in-same-self-block.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors 'self'
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-cross-in-same-star-allow.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors *
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-nested-cross-in-same-url-allow.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors http://web-platform.test:8000 http://not-web-platform.test:8000
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-nested-cross-in-same-url-block.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors http://not-web-platform.test:8000
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-same-in-cross-none-block.html
+self http://web-platform.test:8000/
+enforce frame-ancestors 'none'
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-same-in-cross-self-block.html
+self http://web-platform.test:8000/
+enforce frame-ancestors 'self'
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-same-in-cross-star-allow.html
+self http://web-platform.test:8000/
+enforce frame-ancestors *
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-nested-same-in-cross-url-allow.html
+self http://web-platform.test:8000/
+enforce frame-ancestors http://web-platform.test:8000 http://not-web-platform.test:8000
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-nested-same-in-cross-url-block.html
+self http://web-platform.test:8000/
+enforce frame-ancestors http://web-platform.test:8000
+ask ancestors http://not-web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-same-in-same-none-block.html
+self http://web-platform.test:8000/
+enforce frame-ancestors 'none'
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-same-in-same-self-allow.html
+self http://web-platform.test:8000/
+enforce frame-ancestors 'self'
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-nested-same-in-same-star-allow.html
+self http://web-platform.test:8000/
+enforce frame-ancestors *
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-nested-same-in-same-url-allow.html
+self http://web-platform.test:8000/
+enforce frame-ancestors http://web-platform.test:8000
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-nested-same-in-same-url-block.html
+self http://web-platform.test:8000/
+enforce frame-ancestors http://not-web-platform.test:8000
+ask ancestors http://web-platform.test:8000 http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-nested-cross-in-sandboxed-cross-url-block.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors http://web-platform.test:8000 http://not-web-platform.test:8000
+ask ancestors null http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-sandbox-same-origin-self.html
+self http://web-platform.test:8000/
+enforce frame-ancestors 'self'
+ask ancestors null http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-none-block.html
+self http://web-platform.test:8000/
+enforce frame-ancestors 'none'
+ask ancestors http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-self-allow.html
+page frame-ancestors/frame-ancestors-overrides-xfo.html
+self http://web-platform.test:8000/
+enforce frame-ancestors 'self'
+ask ancestors http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-self-block.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors 'self'
+ask ancestors http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-star-allow-crossorigin.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors *
+ask ancestors http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-star-allow-sameorigin.html
+self http://web-platform.test:8000/
+enforce frame-ancestors *
+ask ancestors http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-url-allow.sub.html
+page frame-ancestors/frame-ancestors-path-ignored.window.js
+self http://web-platform.test:8000/
+enforce frame-ancestors http://web-platform.test:8000
+ask ancestors http://web-platform.test:8000 -> allow
+
+page frame-ancestors/frame-ancestors-url-block.html
+self http://not-web-platform.test:8000/
+enforce frame-ancestors http://example.com/
+ask ancestors http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-path-ignored.window.js
+self http://web-platform.test:8000/
+enforce frame-ancestors http://web-platform.test:8000/test
+ask ancestors http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/frame-ancestors-overrides-xfo.html
+self http://web-platform.test:8000/
+enforce frame-ancestors other-origin.com
+ask ancestors http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/report-blocked-frame.sub.html
+enforce report-uri /r; frame-ancestors 'none'
+ask ancestors http://web-platform.test:8000 -> block frame-ancestors
+
+page frame-ancestors/report-only-frame.sub.html
+report report-uri /r; frame-ancestors 'none'
+ask ancestors http://web-platform.test:8000 -> report frame-ancestors
+
+page frame-src/frame-src-redirect.html
+note It wants a report to name where the redirect led, which the standard forbids (§2.4.2): only the answers are compared.
+enforce frame-src 'self'
+report frame-src http://foo.test
+ask iframe http://web-platform.test:8000/common/redirect.py -> report frame-src
+ask iframe http://not-web-platform.test:8000/x from=http://web-platform.test:8000/common/redirect.py -> block frame-src
+
+page frame-src/frame-src-self-unique-origin.html
+self null
+meta frame-src 'self'
+ask iframe data:text/html,blocked_iframe -> block frame-src
+
+page img-src/img-src-self-unique-origin.html
+self null
+meta img-src 'self'
+ask image data:image/gif;base64,R0lGODlhEAAQAMQAAORHHOVS -> block img-src
+
+page generic/generic-0_10.sub.html
+note A quote is missing in the page, so a browser reads no policy there. This is the one that is meant.
+meta script-src 'self' www.web-platform.test 'unsafe-inline';
+ask script http://www.web-platform.test/content-security-policy/generic/positiveTest.js dynamic -> allow
+
+page generic/case-insensitive-scheme.sub.html
+meta img-src http://web-platform.test:8000/
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/case-insensitive-scheme.sub.html
+enforce img-src http://web-platform.test:8000/
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/case-insensitive-scheme.sub.html
+meta img-src HtTp://web-platform.test:8000/
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/case-insensitive-scheme.sub.html
+enforce img-src HtTp://web-platform.test:8000/
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/case-insensitive-scheme.sub.html
+meta img-src HTTP://web-platform.test:8000/
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/case-insensitive-scheme.sub.html
+enforce img-src HTTP://web-platform.test:8000/
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/invalid-characters-in-policy.html
+meta img-src 'none'
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/invalid-characters-in-policy.html
+enforce img-src 'none'
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/invalid-characters-in-policy.html
+meta img-src 'none' ¡invalid-source; style-src 'none'
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/invalid-characters-in-policy.html
+enforce img-src 'none' ¡invalid-source; style-src 'none'
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/invalid-characters-in-policy.html
+meta img-src ‘none’;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/invalid-characters-in-policy.html
+enforce img-src ‘none’;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/invalid-characters-in-policy.html
+meta img-src 'none'; style-src ¡invalid-source 'none'
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/invalid-characters-in-policy.html
+enforce img-src 'none'; style-src ¡invalid-source 'none'
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/invalid-characters-in-policy.html
+meta img-src 'none'; style¡-src 'none'
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/invalid-characters-in-policy.html
+enforce img-src 'none'; style¡-src 'none'
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src\t'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+enforce img-src\t'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src http://example.com\thttp://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+enforce img-src http://example.com\thttp://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src\f'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+enforce img-src\f'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src http://example.com\fhttp://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+enforce img-src http://example.com\fhttp://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src\n'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src http://example.com\nhttp://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src\r'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src http://example.com\rhttp://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src 'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+enforce img-src 'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src http://example.com http://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+enforce img-src http://example.com http://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src 'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/only-valid-whitespaces-are-allowed.html
+enforce img-src 'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src http://example.com http://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/only-valid-whitespaces-are-allowed.html
+enforce img-src http://example.com http://example2.com;
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/only-valid-whitespaces-are-allowed.html
+meta img-src\v'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/only-valid-whitespaces-are-allowed.html
+enforce img-src\v'none';
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/wildcard-host-part.sub.window.js
+meta img-src http://*:8000
+ask image data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw== -> block img-src
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+ask image http://www1.web-platform.test:8000/content-security-policy/support/pass.png -> allow
+ask image http://www2.web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page generic/wildcard-host-part-002.sub.window.js
+meta img-src http://*:8000/content-security-policy/support/pass.png
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+ask image http://www1.web-platform.test:8000/content-security-policy/support/pass.png -> allow
+ask image http://www2.web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'none'; media-src 'self'\x01
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'self'; media-src 'self'\x01
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'none', img-src 'self'\x01
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'self', img-src\x01
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'none', img-src\x01
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'none'; media-src 'self'\x7f
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'self'; media-src 'self'\x7f
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'none', img-src 'self'\x7f
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'self', img-src\x7f
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> allow
+
+page parsing/invalid-bytes.html
+note A directive with a control character is to be dropped whole, it says. The standard drops what is not ASCII, and that is; so its checks of "img-src 'none'", "img-src 'none' http", "img-src 'self'" and "img-src 'self', img-src 'self'", each with such a character at the end, are left out. They would allow more than the standard does.
+enforce img-src 'none', img-src\x7f
+ask image http://web-platform.test:8000/content-security-policy/support/pass.png -> block img-src
+
+page parsing/keyword-source-with-trailing-characters.html
+meta script-src 'unsafe-inline'X
+ask inline-script | window.ran = true; -> block script-src-elem
+
+page parsing/keyword-source-with-trailing-characters.html
+meta script-src 'self''unsafe-inline'
+ask inline-script | window.ran = true; -> block script-src-elem
+
+page parsing/keyword-source-with-trailing-characters.html
+meta script-src 'unsafe-inline' 'unsafe-eval'X
+ask eval | 1 -> block script-src
+
+page parsing/keyword-source-with-trailing-characters.html
+meta script-src 'self'/foo/
+ask script http://web-platform.test:8000/content-security-policy/support/var-a.js -> block script-src-elem
+
+page parsing/keyword-source-with-trailing-characters.html
+meta script-src 'nonce-abc' 'strict-dynamic'X
+ask script http://web-platform.test:8000/content-security-policy/support/var-a.js dynamic -> block script-src-elem
+
+page parsing/keyword-source-with-trailing-characters.html
+meta style-src 'strict-dynamic''unsafe-inline'
+ask inline-style | #target { } -> block style-src-elem
+
+page script-src/non-nonceable-elements.html
+meta script-src 'nonce-secret-script'; style-src 'nonce-secret-style'
+ask inline-script nonce=secret-script | x -> allow
+ask inline-script nonce=secret-script attribute=data=<script | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=data=<sCRIpt | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=data=<style | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=data=<stYlE | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=data=<link | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=data=<LinK | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=data=aaa<sCripTbb | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=data=aa<sTylEbbb | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=data=cc<lInKddd | x -> block script-src-elem
+
+page script-src/non-nonceable-elements-attr-name.html
+meta script-src 'nonce-secret-script'
+ask inline-script nonce=secret-script | x -> allow
+ask inline-script nonce=secret-script attribute=<script= | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=<sCRIpt= | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=<style= | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=<stYlE= | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=<link= | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=<LinK= | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=aaa<sCripTbb= | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=aa<sTylEbbb= | x -> block script-src-elem
+ask inline-script nonce=secret-script attribute=cc<lInKddd= | x -> block script-src-elem
+
+page script-src/nonce-enforce-blocked.html
+meta script-src 'nonce-abc'
+ask inline-script | x -> block script-src-elem
+ask inline-script nonce=xyz | x -> block script-src-elem
+ask inline-script nonce=abc attribute=<script= | x -> block script-src-elem
+ask inline-script nonce=abc attribute=attribute<script= | x -> block script-src-elem
+ask inline-script nonce=abc attribute=attribute<style=value | x -> block script-src-elem
+ask inline-script nonce=abc attribute=attribute=<script | x -> block script-src-elem
+ask inline-script nonce=abc attribute=attribute=value<script | x -> block script-src-elem
+ask inline-script nonce=abc duplicate | x -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/support/nonce-should-be-blocked.js?1 nonce=abc attribute=<script= -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/support/nonce-should-be-blocked.js?2 nonce=abc attribute=attribute=<script -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/support/nonce-should-be-blocked.js?3 nonce=abc attribute=<style= -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/support/nonce-should-be-blocked.js?4 nonce=abc attribute=attribute=<style -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/support/nonce-should-be-blocked.js?5 nonce=abc duplicate -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/support/nonce-should-be-blocked.js?6 nonce=abc attribute=attribute<script= -> block script-src-elem
+ask script http://web-platform.test:8000/content-security-policy/support/nonce-should-be-blocked.js?7 nonce=abc attribute=attribute=value<script -> block script-src-elem
+
+page script-src/script-src-trusted_types_eval_without_require_trusted_types_eval.html
+enforce script-src 'nonce-dummy' 'trusted-types-eval'
+ask eval | globalThis.evalScriptRan = true; -> block script-src
+
+page script-src/script-src-trusted_types_eval_with_report_only_require_trusted_types_eval.html
+enforce script-src 'nonce-dummy' 'trusted-types-eval'
+report require-trusted-types-for 'script';
+ask eval | globalThis.evalScriptRan = true; -> block script-src
+
+page script-src/worker-script-src.sub.html
+meta script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask worker http://web-platform.test:8000/content-security-policy/support/post-message.js -> allow
+
+page unsafe-hashes/javascript_src_allowed-window_location.html
+enforce script-src 'unsafe-hashes' 'nonce-abc' 'sha256-IIiAJ8UuliU8o1qAv6CV4P3R8DeTf/v3MrsCwXW171Y='
+ask javascript | javascript:opener.postMessage('pass', '*') -> allow
+
+page unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-window_location.html
+enforce script-src 'nonce-abc' 'sha256-IIiAJ8UuliU8o1qAv6CV4P3R8DeTf/v3MrsCwXW171Y='
+ask javascript | javascript:opener.postMessage('pass', '*') -> block script-src-elem
+
+page unsafe-hashes/javascript_src_denied_wrong_hash-window_location.html
+enforce script-src 'unsafe-hashes' 'nonce-abc' 'sha256-VjH6k67F4kobUnNDOBE85QiJ9cuZMiYT6desKXvezVg='
+ask javascript | javascript:opener.postMessage('pass', '*') -> block script-src-elem
+
+page wasm-unsafe-eval/postMessage-wasm-module.html
+enforce default-src 'unsafe-inline'
+ask wasm -> block script-src
+
+page xslt/xsltprocessor-include-blocked.html
+meta default-src 'none'; script-src 'nonce-abc';
+ask xslt http://web-platform.test:8000/content-security-policy/xslt/support/document.xsl -> block script-src-elem
+
+page generic/filesystem-urls-do-not-match-self.sub.html
+meta script-src 'self' 'unsafe-inline'; connect-src 'self';
+ask script filesystem:http://web-platform.test:8000/temporary/x.js dynamic -> block script-src-elem
+
+page generic/filesystem-urls-match-filesystem.sub.html
+meta script-src 'self' 'unsafe-inline' filesystem:; connect-src 'self';
+ask script filesystem:http://web-platform.test:8000/temporary/x.js dynamic -> allow
+
+page child-src/child-src-about-blank-allowed-by-default.sub.html
+page frame-src/frame-src-about-blank-allowed-by-default.sub.html
+left about:blank is not fetched, so nobody asks a policy: that is the browser's to know.
+
+page object-src/object-src-no-url-allowed.html
+page object-src/object-src-no-url-blocked.html
+page object-src/object-src-no-url-embed-blocked.html
+page object-src/object-src-no-url-empty-source-list-blocked.html
+page object-src/object-src-no-url-empty-source-list-embed-blocked.html
+left An element without an address is not fetched: when a browser asks for it is not the standard's to say.
+
+page font-src/shared-stylesheet-font-cache-bypass-strict-first.html
+page font-src/shared-stylesheet-font-cache-bypass.html
+page img-src/revalidated_image_reports_once.html
+page img-src/shared-stylesheet-image-cache-bypass-loaded-ref.html
+page img-src/shared-stylesheet-image-cache-bypass-ref.html
+page img-src/shared-stylesheet-image-cache-bypass-strict-first.html
+page img-src/shared-stylesheet-image-cache-bypass.html
+page img-src/shared-stylesheet-image-set-cache-bypass-strict-first.html
+page img-src/shared-stylesheet-image-set-cache-bypass.html
+page img-src/shared-stylesheet-mask-cache-bypass-loaded-ref.html
+page img-src/shared-stylesheet-mask-cache-bypass-ref.html
+page img-src/shared-stylesheet-mask-cache-bypass-strict-first.html
+page img-src/shared-stylesheet-mask-cache-bypass.html
+left About which requests a cache answers.
+
+page connect-src/shared-worker-connect-src-allowed.sub.html
+page connect-src/shared-worker-connect-src-blocked.sub.html
+page connect-src/worker-connect-src-blocked.sub.html
+page frame-ancestors/frame-ancestors-from-serviceworker-cross-site.https.sub.html
+page frame-ancestors/frame-ancestors-from-serviceworker.https.html
+page generic/304-response-should-update-csp.sub.html
+page generic/cspro-not-enforced-in-worker.html
+page generic/image-document-applies-csp.html
+page generic/image-document-ignores-csp-for-loading-main-image-ref.html
+page generic/image-document-ignores-csp-for-loading-main-image.tentative.html
+page generic/policy-does-not-affect-child.sub.html
+page script-src/srcdoc-doesnt-bypass-script-src.sub.html
+page script-src/worker-data-set-timeout.sub.html
+page script-src/worker-importscripts.sub.html
+page script-src/worker-set-timeout.sub.html
+page unsafe-eval/eval-in-iframe.html
+page worker-src/service-worker-static-import-blocked.https.sub.html
+page xslt/document-function-blocked.html
+left About whose policies hold, for a worker, a frame or a document of another kind.
+
+page frame-src/frame-src-cross-origin-same-document-navigation.window.js
+page frame-src/frame-src-same-document-meta.sub.html
+page frame-src/frame-src-same-document.sub.html
+page style-src/style-src-inline-style-with-csstext.html
+page unsafe-eval/eval-scripts-setTimeout-setInterval-policy-added-later.html
+left About when a browser asks: not for a jump within a page, nor for text set by script.
+
+page connect-src/connect-src-webtransport-allowed.sub.https.html
+page connect-src/connect-src-webtransport-blocked.sub.https.html
+page connect-src/connect-src-webtransport-hashes.sub.https.html
+left WebTransport's certificate hashes, which 'unsafe-webtransport-hashes' is for: muzzle leaves them to the program.
+
+page script-src/audioworklet-trusted-types-eval-blocked.https.html
+page script-src/script-src-trusted_types_eval_DedicatedWorker.html
+page script-src/script-src-trusted_types_eval_multiple_policies_allowed.window.js
+page script-src/script-src-trusted_types_eval_multiple_policies_blocked.window.js
+page script-src/script-src-trusted_types_eval_multiple_policies_report_only.window.js
+page script-src/script-src-trusted_types_eval_report_only_policies.window.js
+page script-src/script-src-trusted_types_eval_report_only_policies_without_default_policy.window.js
+page script-src/script-src-trusted_types_eval_with_require_trusted_types_eval.html
+page script-src/script-src-trusted_types_eval_without_default_policy.window.js
+left Trusted types, which muzzle leaves to the program.

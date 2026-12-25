@@ -1,0 +1,26 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! How much a question looks at.
+
+/// The bytes and places that a question has looked at. Only the tests read it: they show with it that no question looks at more than
+/// it has to.
+#[derive(Drop)]
+pub(crate) struct Steps {
+    taken: u64,
+}
+
+impl Steps {
+    pub(crate) fn new() -> Steps {
+        Steps { taken: 0 }
+    }
+
+    pub(crate) fn add(&mut self, count: usize) {
+        self.taken = self.taken.saturating_add(count as u64);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn taken(&self) -> u64 {
+        self.taken
+    }
+}

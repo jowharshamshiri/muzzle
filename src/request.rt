@@ -1,0 +1,100 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a program is about to load.
+
+use slither::Url;
+
+/// What a request is for, as Fetch's destinations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Audio,
+    AudioWorklet,
+    Embed,
+    Font,
+    Frame,
+    Iframe,
+    Image,
+    Json,
+    Manifest,
+    Object,
+    PaintWorklet,
+    /// A report that is sent. No directive holds it back.
+    Report,
+    Script,
+    ServiceWorker,
+    SharedWorker,
+    Style,
+    Text,
+    Track,
+    Video,
+    WebIdentity,
+    Worker,
+    /// An XSLT style sheet. It is held to the rules for scripts, since it can run some.
+    Xslt,
+    /// None, as for `fetch()`, `XMLHttpRequest`, `EventSource`, `WebSocket` and `sendBeacon()`, or one that is not in this list:
+    /// `connect-src` decides.
+    Other,
+}
+
+/// A request that a document makes.
+///
+/// For a WebSocket the address is the one with `http` for `ws` and `https` for `wss`, as the standards ask of the request that opens
+/// it: `*` does not match `wss:`.
+#[derive(Clone, Copy)]
+pub struct Request<'a> {
+    first: &'a Url,
+    pub(crate) url: &'a Url,
+    pub(crate) destination: Destination,
+    pub(crate) nonce: &'a str,
+    pub(crate) integrity: &'a str,
+    pub(crate) is_parser_inserted: bool,
+    pub(crate) is_redirected: bool,
+}
+
+impl<'a> Request<'a> {
+    /// A request without a nonce, integrity metadata or redirect, for an element that the parser made.
+    pub fn new(url: &'a Url, destination: Destination) -> Request<'a> {
+        Request { first: url, url, destination, nonce: "", integrity: "", is_parser_inserted: true, is_redirected: false }
+    }
+
+    /// With the nonce of the element that asks, as [`usable_nonce`](crate::usable_nonce) gives it.
+    pub fn nonce(self, nonce: &'a str) -> Request<'a> {
+        Request { nonce, ..self }
+    }
+
+    /// With the element's `integrity` attribute.
+    pub fn integrity(self, integrity: &'a str) -> Request<'a> {
+        Request { integrity, ..self }
+    }
+
+    /// Whether the parser made the element that asks, and no script. It is `true` unless this says otherwise, since `'strict-dynamic'`
+    /// allows any address to a script that the parser did not insert.
+    pub fn parser_inserted(self, is_parser_inserted: bool) -> Request<'a> {
+        Request { is_parser_inserted, ..self }
+    }
+
+    /// The same request after a redirect to `url`. Paths in a policy no longer count then, and [`blocked_uri`](Request::blocked_uri)
+    /// stays the first address.
+    pub fn redirected_to(self, url: &'a Url) -> Request<'a> {
+        Request { url, is_redirected: true, ..self }
+    }
+
+    /// The address to name in a report: the first one, as [`report_url`] writes it. Where a redirect led must not be told to the page.
+    pub fn blocked_uri(&self) -> String {
+        report_url(self.first)
+    }
+}
+
+/// A URL as a report may show it (§5.4): without user name, password and fragment, and of any but http and https the scheme alone.
+pub fn report_url(url: &Url) -> String {
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return url.scheme().to_owned();
+    }
+    let mut shown = url.clone();
+    if shown.has_credentials() && (shown.set_username("").is_err() || shown.set_password("").is_err()) {
+        // An http URL has a host, so it takes both. Should one ever not, nothing of it is shown.
+        return url.scheme().to_owned();
+    }
+    shown.without_fragment()
+}

@@ -1,0 +1,242 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Source expressions (§2.3.1): what one word of a directive's value is.
+
+use tinseal::Algorithm;
+
+/// A source expression.
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'w> {
+    /// `*`
+    Star,
+    /// `https:`, without its colon.
+    Scheme(&'w [u8]),
+    /// `https://*.example.com:443/scripts/`
+    Host(HostSource<'w>),
+    SelfOrigin,
+    /// `'none'`
+    Nothing,
+    /// The value of `'nonce-...'`.
+    Nonce(&'w [u8]),
+    /// The algorithm and the value of `'sha256-...'`.
+    Hash(Algorithm, &'w [u8]),
+    UnsafeInline,
+    UnsafeEval,
+    WasmUnsafeEval,
+    UnsafeHashes,
+    StrictDynamic,
+    ReportSample,
+    /// A keyword of the standard that no question depends on.
+    OtherKeyword,
+    /// No source expression: it matches nothing.
+    Unknown,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct HostSource<'w> {
+    pub(crate) scheme: Option<&'w [u8]>,
+    /// `*`, `*.example.com` or `example.com`.
+    pub(crate) host: &'w [u8],
+    /// `*` or digits.
+    pub(crate) port: Option<&'w [u8]>,
+    /// Empty, or it begins with `/`.
+    pub(crate) path: &'w [u8],
+}
+
+/// The keywords of the standard that change no answer here.
+const OTHER_KEYWORDS: [&[u8]; 6] = [
+    b"'unsafe-allow-redirects'", b"'trusted-types-eval'", b"'report-sha256'", b"'report-sha384'", b"'report-sha512'",
+    b"'unsafe-webtransport-hashes'",
+];
+
+/// What `word` is. It looks at no byte more than a few times.
+pub(crate) fn read(word: &[u8]) -> Source<'_> {
+    if word.first() == Some(&b'\'') {
+        return quoted(word);
+    }
+    if word == b"*" {
+        return Source::Star;
+    }
+    if let Some(scheme) = word.strip_suffix(b":") {
+        if is_scheme(scheme) {
+            return Source::Scheme(scheme);
+        }
+    }
+    match host_source(word) {
+        Some(host) => Source::Host(host),
+        None => Source::Unknown,
+    }
+}
+
+fn quoted(word: &[u8]) -> Source<'_> {
+    if let Some(value) = between(word, b"'nonce-") {
+        return if is_base64_value(value) { Source::Nonce(value) } else { Source::Unknown };
+    }
+    for (prefix, algorithm) in [
+        (b"'sha256-".as_slice(), Algorithm::Sha256), (b"'sha384-".as_slice(), Algorithm::Sha384), (b"'sha512-".as_slice(), Algorithm::Sha512),
+    ] {
+        if let Some(value) = between(word, prefix) {
+            return if is_base64_value(value) { Source::Hash(algorithm, value) } else { Source::Unknown };
+        }
+    }
+    if word.eq_ignore_ascii_case(b"'self'") {
+        return Source::SelfOrigin;
+    }
+    if word.eq_ignore_ascii_case(b"'none'") {
+        return Source::Nothing;
+    }
+    if word.eq_ignore_ascii_case(b"'unsafe-inline'") {
+        return Source::UnsafeInline;
+    }
+    if word.eq_ignore_ascii_case(b"'unsafe-eval'") {
+        return Source::UnsafeEval;
+    }
+    if word.eq_ignore_ascii_case(b"'wasm-unsafe-eval'") {
+        return Source::WasmUnsafeEval;
+    }
+    if word.eq_ignore_ascii_case(b"'unsafe-hashes'") {
+        return Source::UnsafeHashes;
+    }
+    if word.eq_ignore_ascii_case(b"'strict-dynamic'") {
+        return Source::StrictDynamic;
+    }
+    if word.eq_ignore_ascii_case(b"'report-sample'") {
+        return Source::ReportSample;
+    }
+    for keyword in OTHER_KEYWORDS {
+        if word.eq_ignore_ascii_case(keyword) {
+            return Source::OtherKeyword;
+        }
+    }
+    Source::Unknown
+}
+
+/// What stands between `prefix`, in any case, and a `'` that ends the word.
+fn between<'w>(word: &'w [u8], prefix: &[u8]) -> Option<&'w [u8]> {
+    let (head, rest) = word.split_at_checked(prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) { rest.strip_suffix(b"'") } else { None }
+}
+
+/// Whether `text` is a base64-value: letters, digits, `+`, `/`, `-` and `_`, one or more, and then at most two `=`.
+fn is_base64_value(text: &[u8]) -> bool {
+    let mut has_digit = false;
+    let mut padding: u8 = 0;
+    for &byte in text {
+        if byte == b'=' {
+            if !has_digit || padding >= 2 {
+                return false;
+            }
+            padding += 1;
+        } else if padding == 0 && (byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_')) {
+            has_digit = true;
+        } else {
+            return false;
+        }
+    }
+    has_digit
+}
+
+/// Whether `text` is a scheme (RFC 3986 §3.1): a letter, then letters, digits, `+`, `-` and `.`.
+fn is_scheme(text: &[u8]) -> bool {
+    let Some(first) = text.first() else { return false };
+    if !first.is_ascii_alphabetic() {
+        return false;
+    }
+    for &byte in text {
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.')) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `text` before and after the first `mark`.
+pub(crate) fn split_at_first(text: &[u8], mark: u8) -> Option<(&[u8], &[u8])> {
+    for i in 0..text.len() {
+        if text[i] == mark {
+            return Some((&text[..i], &text[i + 1..]));
+        }
+    }
+    None
+}
+
+/// A host-source: a scheme and `://` or none, a host, a port or none, a path or none.
+fn host_source(word: &[u8]) -> Option<HostSource<'_>> {
+    let mut scheme = None;
+    let mut rest = word;
+    if let Some((before, after)) = split_at_first(word, b':') {
+        if let Some(host) = after.strip_prefix(b"//") {
+            if !is_scheme(before) {
+                return None;
+            }
+            scheme = Some(before);
+            rest = host;
+        }
+    }
+    let (authority, path) = match split_at_first(rest, b'/') {
+        Some((before, _)) => rest.split_at_checked(before.len())?,
+        None => (rest, b"".as_slice()),
+    };
+    let (host, port) = match split_at_first(authority, b':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    if !is_host_part(host) || !is_path_part(path) {
+        return None;
+    }
+    if let Some(port) = port {
+        if port != b"*" && !is_digits(port) {
+            return None;
+        }
+    }
+    Some(HostSource { scheme, host, port, path })
+}
+
+fn is_digits(text: &[u8]) -> bool {
+    for byte in text {
+        if !byte.is_ascii_digit() {
+            return false;
+        }
+    }
+    text.len() > 0
+}
+
+/// Whether `text` is a host-part: `*`, or labels of letters, digits and `-` with a `.` between two, with `*.` before them or not, and
+/// with one `.` after them or not.
+fn is_host_part(text: &[u8]) -> bool {
+    if text == b"*" {
+        return true;
+    }
+    let labels = text.strip_prefix(b"*.").unwrap_or(text);
+    let labels = labels.strip_suffix(b".").unwrap_or(labels);
+    let mut in_label = false;
+    for &byte in labels {
+        if byte == b'.' {
+            if !in_label {
+                return false;
+            }
+            in_label = false;
+        } else if byte.is_ascii_alphanumeric() || byte == b'-' {
+            in_label = true;
+        } else {
+            return false;
+        }
+    }
+    in_label
+}
+
+/// Whether `text` has only what a path may have (RFC 3986 §3.3) without `;` and `,`. Unlike the grammar it takes a path that begins
+/// with `//`, and a `%` without two digits after it.
+fn is_path_part(text: &[u8]) -> bool {
+    for &byte in text {
+        let is_mark = matches!(
+            byte,
+            b'/' | b'-' | b'.' | b'_' | b'~' | b'%' | b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b'=' | b':' | b'@'
+        );
+        if !is_mark && !byte.is_ascii_alphanumeric() {
+            return false;
+        }
+    }
+    true
+}

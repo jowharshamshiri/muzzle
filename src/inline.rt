@@ -1,0 +1,89 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What stands in the document itself.
+
+/// Something inline whose text a policy may refuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inline<'a> {
+    /// The text of a `script` element, with its nonce as [`usable_nonce`] gives it, and whether the parser made the element.
+    Script { nonce: Option<&'a str>, parser_inserted: bool },
+    /// An event handler such as `onclick`.
+    ScriptAttribute,
+    /// The text of a `style` element, with its nonce.
+    Style { nonce: Option<&'a str> },
+    /// A `style` attribute.
+    StyleAttribute,
+    /// A `javascript:` address that is about to be followed. Its text is the whole address, with `javascript:`.
+    JavascriptUrl,
+}
+
+impl<'a> Inline<'a> {
+    pub(crate) fn is_script(self) -> bool {
+        matches!(self, Inline::Script { .. } | Inline::ScriptAttribute | Inline::JavascriptUrl)
+    }
+
+    pub(crate) fn nonce(self) -> &'a str {
+        match self {
+            Inline::Script { nonce: Some(nonce), .. } | Inline::Style { nonce: Some(nonce) } => nonce,
+            _ => "",
+        }
+    }
+}
+
+/// `nonce`, if it may count for its element (§6.7.3.1), and `None` otherwise.
+///
+/// It does not count if the element's tag had an attribute twice, or if the name or the value of one of `attributes` holds `<script`,
+/// `<style` or `<link`, in any case. Then the nonce may be a stolen one: markup that was injected before the element, and left open,
+/// has made the element's tag part of its own.
+///
+/// The second rule is for `script` elements alone. For any other, give no `attributes`.
+pub fn usable_nonce<'n>(nonce: Option<&'n str>, attributes: &[(&str, &str)], had_duplicate: bool) -> Option<&'n str> {
+    let nonce = nonce?;
+    if had_duplicate {
+        return None;
+    }
+    for (name, value) in attributes {
+        if holds_markup(name.as_bytes()) || holds_markup(value.as_bytes()) {
+            return None;
+        }
+    }
+    Some(nonce)
+}
+
+fn holds_markup(text: &[u8]) -> bool {
+    for at in 0..text.len() {
+        if text[at] == b'<' {
+            let rest = &text[at + 1..];
+            if begins_with(rest, b"script") || begins_with(rest, b"style") || begins_with(rest, b"link") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `text` begins with `word`, in any case.
+fn begins_with(text: &[u8], word: &[u8]) -> bool {
+    match text.get(..word.len()) {
+        Some(head) => head.eq_ignore_ascii_case(word),
+        None => false,
+    }
+}
+
+/// The most UTF-16 units of a text that a violation tells (§2.4).
+const SAMPLE: usize = 40;
+
+/// The beginning of `source` for a report: characters whole, 40 UTF-16 units at most.
+pub(crate) fn sample(source: &str) -> String {
+    let mut out = String::new();
+    let mut units: usize = 0;
+    for c in source.chars() {
+        units = units.saturating_add(c.len_utf16());
+        if units > SAMPLE {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}

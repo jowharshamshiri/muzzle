@@ -1,0 +1,29 @@
+-- Copyright 2026 The muzzle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- That the iterators end: each thing that one gives leaves less to look at.
+
+pub from Rattle.core.specs.Traits.Iterator use Lifted
+pub from Rattle.core.specs.Traits.Iterator.Ending use endless
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Iterator.Ending use Remaining
+from Rattle.muzzle.types use policy-Values
+from RattleGenerated.Prelude use None, Option, Some, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+
+-- How many there are from one index to another.
+abbrev pub span : (at end : ℕ) → ℕ
+span at end = end - at
+
+abbrev pub Goes_on : {A : Type 0} → (at end : ℕ) → Option A → (next next_end : ℕ) → Type 0
+Goes_on _ _ None _ _ = ⊤
+Goes_on at end (Some _) next next_end = span next next_end < span at end
+
+abbrev pub Gives_value : {A : Type 0} → policy-Values → Option A → policy-Values → Type 0
+Gives_value before it after = Goes_on before.at before.end it after.at after.end
+
+abbrev pub values_left {ℓ} : {A : Type 0} → Remaining (Lifted {ℓ} (Gives_value {A = A}))
+values_left = record {
+  at_most = λ it. span it.at it.end;
+  shrinks = λ before x after step _. let it = step.lower in grind auto;
+}
+

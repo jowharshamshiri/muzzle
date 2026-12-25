@@ -1,0 +1,201 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Runs muzzle on the cases of web-platform-tests in wpt/cases.txt, compares it with a second matcher on random policies and addresses, and
+//! times long inputs:
+//!
+//!     conformance WPT
+//!     conformance memory KIND     what the policies of a kind, 0 to 5, take once they are read
+
+#![dialect(Rust)]
+
+mod second;
+mod times;
+
+use muzzle::{Csp, Destination, Disposition, Inline, Request, Verdict, usable_nonce};
+use slither::{Origin, Url};
+use std::collections::BTreeMap;
+use std::process::ExitCode;
+
+const HOST: &str = "http://web-platform.test:8000/";
+
+/// Some pages, what they ask, and with which policies.
+struct Group {
+    pages: Vec<String>,
+    page_url: Option<String>,
+    csp: Csp,
+    asks: Vec<String>,
+    is_left: bool,
+}
+
+fn unescaped(text: &str) -> String {
+    text.replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t").replace("\\f", "\x0c").replace("\\v", "\x0b").replace("\\x01", "\x01")
+        .replace("\\x7f", "\x7f")
+}
+
+fn url(text: &str) -> Url {
+    Url::parse(text).unwrap_or_else(|_| panic!("no URL: {text}"))
+}
+
+fn origin(text: &str) -> Option<Origin> {
+    if text == "null" { None } else { url(text).origin() }
+}
+
+/// The groups of the file: lines `page`, then `note`, `self`, `enforce`, `report` and `meta`, and then `ask` or `left`.
+fn groups(text: &str) -> Vec<Group> {
+    let mut out = Vec::new();
+    for block in text.split("\n\n") {
+        let mut group = Group { pages: Vec::new(), page_url: Some(HOST.to_owned()), csp: Csp::new(None), asks: Vec::new(), is_left: false };
+        let mut policies: Vec<(&str, String)> = Vec::new();
+        for line in block.lines().filter(|it| !it.starts_with('#') && !it.is_empty()) {
+            let (kind, rest) = line.split_once(' ').unwrap_or_else(|| panic!("a line without a value: {line}"));
+            match kind {
+                "page" => group.pages.push(rest.to_owned()),
+                "note" => {}
+                "self" => group.page_url = if rest == "null" { None } else { Some(rest.to_owned()) },
+                "enforce" | "report" | "meta" => policies.push((kind, unescaped(rest))),
+                "ask" => group.asks.push(rest.to_owned()),
+                "left" => group.is_left = true,
+                _ => panic!("a line of no kind: {line}"),
+            }
+        }
+        if group.pages.is_empty() {
+            continue;
+        }
+        group.csp = Csp::new(group.page_url.as_deref().and_then(origin));
+        for (kind, policy) in policies {
+            match kind {
+                "meta" => group.csp.add_meta(&policy),
+                _ => group.csp.add_header(policy.as_bytes(), if kind == "enforce" { Disposition::Enforce } else { Disposition::Report }),
+            }
+        }
+        assert!(group.is_left == group.asks.is_empty(), "{:?} is neither asked nor left out, or both", group.pages);
+        out.push(group);
+    }
+    out
+}
+
+fn destination(kind: &str) -> Option<Destination> {
+    Some(match kind {
+        "audio" => Destination::Audio,
+        "embed" => Destination::Embed,
+        "font" => Destination::Font,
+        "iframe" => Destination::Iframe,
+        "image" => Destination::Image,
+        "json" => Destination::Json,
+        "object" => Destination::Object,
+        "other" => Destination::Other,
+        "script" => Destination::Script,
+        "serviceworker" => Destination::ServiceWorker,
+        "sharedworker" => Destination::SharedWorker,
+        "style" => Destination::Style,
+        "text" => Destination::Text,
+        "track" => Destination::Track,
+        "video" => Destination::Video,
+        "worker" => Destination::Worker,
+        "xslt" => Destination::Xslt,
+        _ => return None,
+    })
+}
+
+/// `allow`, `report` with the effective directive, or `block` with that of an enforced policy.
+fn told(verdicts: &[Verdict]) -> String {
+    let mut out = String::from("allow");
+    for violation in verdicts.iter().flat_map(|it| it.violations()) {
+        if violation.disposition() == Disposition::Enforce {
+            return format!("block {}", violation.effective_directive());
+        }
+        out = format!("report {}", violation.effective_directive());
+    }
+    assert!(!verdicts.iter().any(Verdict::is_blocked), "blocked without a violation");
+    out
+}
+
+/// What muzzle answers to `KIND [WORD...] [| TEXT]`.
+fn answer(csp: &Csp, ask: &str) -> String {
+    let (head, text) = ask.split_once(" | ").unwrap_or((ask, ""));
+    let text = &unescaped(text);
+    let mut words = head.split(' ').filter(|it| !it.is_empty());
+    let kind = words.next().unwrap();
+    let (mut nonce, mut integrity, mut attributes, mut from) = (None, String::new(), Vec::new(), None);
+    let (mut is_inserted, mut has_duplicate, mut addresses) = (true, false, Vec::new());
+    for word in words {
+        match word.split_once('=') {
+            Some(("nonce", value)) => nonce = Some(value.replace("%20", " ")),
+            Some(("integrity", value)) => integrity = value.replace("%20", " "),
+            Some(("attribute", value)) => attributes.push(value.split_once('=').unwrap()),
+            Some(("from", value)) => from = Some(url(value)),
+            _ if word == "dynamic" => is_inserted = false,
+            _ if word == "duplicate" => has_duplicate = true,
+            _ => addresses.push(word),
+        }
+    }
+    let nonce = usable_nonce(nonce.as_deref(), &attributes, has_duplicate);
+    let inline = |what: Inline<'_>| told(&[csp.check_inline(what, text)]);
+    match kind {
+        "inline-script" => return inline(Inline::Script { nonce, parser_inserted: is_inserted }),
+        "inline-style" => return inline(Inline::Style { nonce }),
+        "handler" => return inline(Inline::ScriptAttribute),
+        "style-attribute" => return inline(Inline::StyleAttribute),
+        "javascript" => return inline(Inline::JavascriptUrl),
+        "eval" => return told(&[csp.check_eval(text)]),
+        "wasm" => return told(&[csp.check_wasm()]),
+        "ancestors" => return told(&[csp.check_ancestors(&addresses.iter().map(|it| origin(it)).collect::<Vec<_>>())]),
+        _ => {}
+    }
+    let address = url(addresses[0]);
+    if kind == "base" {
+        return told(&[csp.check_base(&address)]);
+    }
+    let first = from.as_ref().unwrap_or(&address);
+    let request = Request::new(first, destination(kind).unwrap_or(Destination::Other)).nonce(nonce.unwrap_or("")).integrity(&integrity)
+        .parser_inserted(is_inserted);
+    let request = if from.is_some() { request.redirected_to(&address) } else { request };
+    if kind == "form" {
+        return told(&[csp.check_form(&request)]);
+    }
+    assert!(destination(kind).is_some(), "an ask of no kind: {ask}");
+    let before = told(&[csp.report_request(&request), csp.check_request(&request)]);
+    // The answer comes from where the request went, so it is the same.
+    let after = told(&[csp.check_response(&request, &address)]);
+    assert!(before == after, "{ask}: {before} before and {after} after");
+    before
+}
+
+fn main() -> ExitCode {
+    let folder = std::env::args().nth(1).expect("the folder wpt");
+    if folder == "memory" {
+        times::print_memory(std::env::args().nth(2).unwrap().parse().unwrap());
+        return ExitCode::SUCCESS;
+    }
+    let read = |name: &str| std::fs::read_to_string(format!("{folder}/{name}")).unwrap_or_else(|_| panic!("no {name}"));
+    let groups = groups(&read("cases.txt"));
+    // Every page is asked or left out, and none is both.
+    let mut seen: BTreeMap<&str, bool> = BTreeMap::new();
+    let (mut asked, mut wrong) = (0, 0);
+    for group in &groups {
+        for page in &group.pages {
+            let before = seen.insert(page, group.is_left);
+            assert!(before.is_none() || before == Some(false) && !group.is_left, "{page} is asked and left out");
+        }
+        for ask in &group.asks {
+            let (ask, expected) = ask.rsplit_once(" -> ").unwrap_or_else(|| panic!("no answer: {ask}"));
+            asked += 1;
+            let got = answer(&group.csp, ask);
+            if got != expected {
+                wrong += 1;
+                println!("  {}: {ask}: {got} and not {expected}", group.pages[0]);
+            }
+        }
+    }
+    let pages = read("pages.sha256");
+    let pages: Vec<&str> = pages.lines().map(|it| it.split_once("  ").unwrap().1).collect();
+    for page in &pages {
+        assert!(seen.contains_key(page), "{page} is not accounted for");
+    }
+    assert!(pages.len() == seen.len(), "a page that is not in pages.sha256");
+    let left = seen.values().filter(|it| **it).count();
+    println!("{} pages: {} asked, {left} left out; {asked} questions, {wrong} wrong", seen.len(), seen.len() - left);
+    let is_right = [wrong == 0, second::agrees(), times::are_short()].iter().all(|it| *it);
+    if is_right { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

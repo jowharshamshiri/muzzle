@@ -1,0 +1,522 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The policies of a document, and the questions that they answer.
+
+use crate::inline::{Inline, sample};
+use crate::matching::Target;
+use crate::policy::{Disposition, Entry, Policy, compare_hashes};
+use crate::request::{Destination, Request};
+use crate::steps::Steps;
+use slither::{Origin, Url};
+use std::cmp::Ordering;
+use tinseal::{Algorithm, Hash, Integrity};
+
+/// The most documents around a frame that [`Csp::check_ancestors`] compares. A frame that is deeper is blocked by every policy with
+/// `frame-ancestors`.
+pub const MAX_ANCESTORS: usize = 256;
+
+/// The policies of one document, and the origin that `'self'` means in them. Without a policy it allows everything.
+#[derive(Clone, Debug, Drop)]
+pub struct Csp {
+    policies: Vec<Policy>,
+    self_origin: Option<Origin>,
+}
+
+/// The answer to a question.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Verdict {
+    is_blocked: bool,
+    violations: Vec<Violation>,
+}
+
+/// That one policy does not allow what was asked.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Violation {
+    policy: usize,
+    disposition: Disposition,
+    effective: &'static str,
+    sample: String,
+}
+
+impl Verdict {
+    fn allowed() -> Verdict {
+        Verdict { is_blocked: false, violations: Vec::new() }
+    }
+
+    fn add(&mut self, place: usize, policy: &Policy, effective: &'static str, sample: String) {
+        let disposition = policy.disposition();
+        if disposition == Disposition::Enforce {
+            self.is_blocked = true;
+        }
+        self.violations.push(Violation { policy: place, disposition, effective, sample });
+    }
+
+    /// Whether an enforced policy says no.
+    pub fn is_blocked(&self) -> bool {
+        self.is_blocked
+    }
+
+    /// The policies that say no, in their order, and each once at most.
+    pub fn violations(&self) -> &[Violation] {
+        &self.violations
+    }
+
+    pub fn into_violations(self) -> Vec<Violation> {
+        self.violations
+    }
+}
+
+impl Violation {
+    /// The policy's place in [`Csp::policies`]. It stays right for the [`Csp`] that was asked and for its clones, whatever is added to
+    /// them later.
+    pub fn policy(&self) -> usize {
+        self.policy
+    }
+
+    /// The policy's disposition: whether this blocks.
+    pub fn disposition(&self) -> Disposition {
+        self.disposition
+    }
+
+    /// The directive that is for what was asked, such as `script-src-elem`, even if the policy has none and its `default-src` decided.
+    pub fn effective_directive(&self) -> &'static str {
+        self.effective
+    }
+
+    /// The beginning of the inline text or of the code, 40 UTF-16 units at most and no half character, if the directive that decided has
+    /// `'report-sample'`. Otherwise `""`.
+    pub fn sample(&self) -> &str {
+        &self.sample
+    }
+}
+
+/// The directives that can decide for one, the first that a policy has (§6.8.3).
+fn fallbacks(effective: &str) -> &'static [&'static str] {
+    match effective {
+        "script-src-elem" => &["script-src-elem", "script-src", "default-src"],
+        "script-src-attr" => &["script-src-attr", "script-src", "default-src"],
+        "style-src-elem" => &["style-src-elem", "style-src", "default-src"],
+        "style-src-attr" => &["style-src-attr", "style-src", "default-src"],
+        "worker-src" => &["worker-src", "child-src", "script-src", "default-src"],
+        "connect-src" => &["connect-src", "default-src"],
+        "manifest-src" => &["manifest-src", "default-src"],
+        "object-src" => &["object-src", "default-src"],
+        "frame-src" => &["frame-src", "child-src", "default-src"],
+        "media-src" => &["media-src", "default-src"],
+        "font-src" => &["font-src", "default-src"],
+        "img-src" => &["img-src", "default-src"],
+        // For code that is compiled (§4.4.1).
+        "script-src" => &["script-src", "default-src"],
+        _ => &[],
+    }
+}
+
+/// The directive for a request (§6.8.1).
+fn directive_of(destination: Destination) -> Option<&'static str> {
+    Some(match destination {
+        Destination::Manifest => "manifest-src",
+        Destination::Object | Destination::Embed => "object-src",
+        Destination::Frame | Destination::Iframe => "frame-src",
+        Destination::Audio | Destination::Track | Destination::Video => "media-src",
+        Destination::Font => "font-src",
+        Destination::Image => "img-src",
+        Destination::Style => "style-src-elem",
+        Destination::Script | Destination::Xslt | Destination::AudioWorklet | Destination::PaintWorklet => "script-src-elem",
+        Destination::ServiceWorker | Destination::SharedWorker | Destination::Worker => "worker-src",
+        Destination::Json | Destination::Text | Destination::WebIdentity | Destination::Other => "connect-src",
+        Destination::Report => return None,
+    })
+}
+
+/// The directive for something inline (§6.8.2).
+fn directive_inline(what: Inline<'_>) -> &'static str {
+    match what {
+        Inline::Script { .. } | Inline::JavascriptUrl => "script-src-elem",
+        Inline::ScriptAttribute => "script-src-attr",
+        Inline::Style { .. } => "style-src-elem",
+        Inline::StyleAttribute => "style-src-attr",
+    }
+}
+
+/// The directive of `policy` that decides for `effective` (§6.8.4).
+fn deciding<'p>(policy: &'p Policy, effective: &str, steps: &mut Steps) -> Option<&'p Entry> {
+    for name in fallbacks(effective) {
+        if let Some(entry) = policy.entry(name, steps) {
+            return Some(entry);
+        }
+    }
+    None
+}
+
+/// The hashes of one text, each made when it is first asked for.
+#[derive(Drop)]
+struct Digests<'s> {
+    source: &'s str,
+    sha256: Option<Hash>,
+    sha384: Option<Hash>,
+    sha512: Option<Hash>,
+}
+
+impl<'s> Digests<'s> {
+    fn is_in(&mut self, policy: &Policy, entry: &Entry, steps: &mut Steps) -> bool {
+        let facts = entry.facts;
+        (facts.sha256 && is_listed(&mut self.sha256, Algorithm::Sha256, self.source, policy, entry, steps))
+            || (facts.sha384 && is_listed(&mut self.sha384, Algorithm::Sha384, self.source, policy, entry, steps))
+            || (facts.sha512 && is_listed(&mut self.sha512, Algorithm::Sha512, self.source, policy, entry, steps))
+    }
+}
+
+fn is_listed(hash: &mut Option<Hash>, algorithm: Algorithm, source: &str, policy: &Policy, entry: &Entry, steps: &mut Steps) -> bool {
+    if hash.is_none() {
+        steps.add(source.len());
+        *hash = Some(Hash::of(algorithm, source.as_bytes()));
+    }
+    match hash {
+        Some(hash) => policy.has_hash(entry, algorithm, hash.value(), false, steps),
+        None => false,
+    }
+}
+
+/// What the rules for a request look at besides its address.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rules {
+    /// Nonce, integrity and `'strict-dynamic'`.
+    Script,
+    /// The nonce.
+    Style,
+    Address,
+}
+
+/// The rules of the directive `name` where it decides for `effective`. `default-src` and `child-src` have those of the directive that
+/// they stand for.
+fn rules_of(name: &str, effective: &str) -> Rules {
+    let name = if name == "default-src" || name == "child-src" { effective } else { name };
+    match name {
+        "script-src" | "script-src-elem" => Rules::Script,
+        "style-src" | "style-src-elem" => Rules::Style,
+        _ => Rules::Address,
+    }
+}
+
+/// The hashes of integrity metadata, each once.
+fn distinct_hashes(integrity: &str) -> Vec<Hash> {
+    let mut hashes: Vec<Hash> = Integrity::parse_lenient(integrity.as_bytes()).hashes().to_vec();
+    hashes.sort_unstable_by(|a, b| compare_hashes(a.algorithm(), a.value(), b.algorithm(), b.value()));
+    let mut out: Vec<Hash> = Vec::new();
+    for hash in hashes {
+        let is_new = match out.last() {
+            Some(last) => compare_hashes(last.algorithm(), last.value(), hash.algorithm(), hash.value()) != Ordering::Equal,
+            None => true,
+        };
+        if is_new {
+            out.push(hash);
+        }
+    }
+    out
+}
+
+/// Whether there are `hashes`, no two the same, and the directive has each of them (§6.7.2.3).
+fn has_all(policy: &Policy, entry: &Entry, hashes: &[Hash], steps: &mut Steps) -> bool {
+    // A directive with fewer lacks one, so it is not looked for: a long list would cost its length for each policy.
+    if hashes.len() > entry.hash_count() {
+        return false;
+    }
+    for hash in hashes {
+        if !policy.has_hash(entry, hash.algorithm(), hash.value(), true, steps) {
+            return false;
+        }
+    }
+    hashes.len() > 0
+}
+
+impl Csp {
+    /// No policies yet. `self_origin` is the origin of the document's address, or of the document that a `about:`, `blob:` or `data:`
+    /// one has its policies from. `None` is an opaque origin, which `'self'` never matches.
+    pub fn new(self_origin: Option<Origin>) -> Csp {
+        Csp { policies: Vec::new(), self_origin }
+    }
+
+    /// Adds the policies of one header's value, with a comma between two. One without directives is left out.
+    ///
+    /// Add all `Content-Security-Policy` headers first, with [`Disposition::Enforce`], and then all
+    /// `Content-Security-Policy-Report-Only` ones. The standard has that order, which is the order of the violations, and
+    /// [`check_base`](Csp::check_base) asks no policy after one that blocks.
+    pub fn add_header(&mut self, value: &[u8], disposition: Disposition) {
+        for one in value.split(|&byte| byte == b',') {
+            self.add(Policy::read(one, disposition, true));
+        }
+    }
+
+    /// Adds the policy of a `meta` element's `content`. It is one and enforced, and has no `frame-ancestors`, `report-uri` or `sandbox`,
+    /// which only a header can give.
+    pub fn add_meta(&mut self, content: &str) {
+        self.add(Policy::read(content.as_bytes(), Disposition::Enforce, false));
+    }
+
+    fn add(&mut self, policy: Policy) {
+        if !policy.is_empty() {
+            self.policies.push(policy);
+        }
+    }
+
+    /// The policies, in the order in which they were added. None is ever taken out or moved, so each keeps its place, in a clone too.
+    pub fn policies(&self) -> &[Policy] {
+        &self.policies
+    }
+
+    /// Whether an enforced policy has a directive of this name, in any case, such as `upgrade-insecure-requests` or `sandbox`.
+    pub fn enforces(&self, directive: &str) -> bool {
+        for policy in self.policies.iter() {
+            if policy.disposition() == Disposition::Enforce && policy.directive(directive).is_some() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether one of the policies came in a header. HTML then hides the nonces of elements from their markup.
+    pub fn has_header_policy(&self) -> bool {
+        for policy in self.policies.iter() {
+            if policy.is_from_header() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// What the report-only policies say of a request that is about to be made (§4.1.1). It never blocks. Ask it before the address is
+    /// upgraded to https, if the program does that, and [`check_request`](Csp::check_request) after it.
+    pub fn report_request(&self, request: &Request<'_>) -> Verdict {
+        self.ask_address(request, request.url, Some(Disposition::Report), &mut Steps::new())
+    }
+
+    /// Whether the enforced policies let a request be made (§4.1.2). Ask again after each redirect, with
+    /// [`redirected_to`](Request::redirected_to).
+    ///
+    /// It is not for a page's own navigation: see [`check_form`](Csp::check_form).
+    pub fn check_request(&self, request: &Request<'_>) -> Verdict {
+        self.ask_address(request, request.url, Some(Disposition::Enforce), &mut Steps::new())
+    }
+
+    /// Whether the policies, enforced or not, let the answer to a request be used (§4.1.3). `response` is the address that it came from,
+    /// which a service worker may have chosen.
+    pub fn check_response(&self, request: &Request<'_>, response: &Url) -> Verdict {
+        self.ask_address(request, response, None, &mut Steps::new())
+    }
+
+    pub(crate) fn ask_address(&self, request: &Request<'_>, url: &Url, only: Option<Disposition>, steps: &mut Steps) -> Verdict {
+        let mut verdict = Verdict::allowed();
+        let Some(effective) = directive_of(request.destination) else { return verdict };
+        // What is the same for all policies is worked out for the first that needs it.
+        let mut target: Option<Target<'_>> = None;
+        let mut integrity: Option<Vec<Hash>> = None;
+        for (place, policy) in self.policies.iter().enumerate() {
+            if only.is_some() && only != Some(policy.disposition()) {
+                continue;
+            }
+            let Some(entry) = deciding(policy, effective, steps) else { continue };
+            let rules = rules_of(policy.name(entry), effective);
+            if rules != Rules::Address && policy.has_nonce(entry, request.nonce, steps) {
+                continue;
+            }
+            if rules == Rules::Script {
+                if entry.has_hash() && request.integrity.len() > 0 {
+                    if integrity.is_none() {
+                        steps.add(request.integrity.len());
+                        integrity = Some(distinct_hashes(request.integrity));
+                    }
+                    if let Some(integrity) = &integrity {
+                        if has_all(policy, entry, integrity, steps) {
+                            continue;
+                        }
+                    }
+                }
+                if entry.facts.strict_dynamic {
+                    if request.is_parser_inserted {
+                        verdict.add(place, policy, effective, String::new());
+                    }
+                    continue;
+                }
+            }
+            if target.is_none() {
+                target = Some(Target::new(url, self.self_origin.as_ref(), request.is_redirected, steps));
+            }
+            if let Some(target) = &target {
+                if !target.matches(policy, entry, steps) {
+                    verdict.add(place, policy, effective, String::new());
+                }
+            }
+        }
+        verdict
+    }
+
+    /// Whether the policies let something inline run or apply (§4.2.3). `source` is its text.
+    pub fn check_inline(&self, what: Inline<'_>, source: &str) -> Verdict {
+        self.ask_inline(what, source, &mut Steps::new())
+    }
+
+    pub(crate) fn ask_inline(&self, what: Inline<'_>, source: &str, steps: &mut Steps) -> Verdict {
+        let mut verdict = Verdict::allowed();
+        let effective = directive_inline(what);
+        let mut digests = Digests { source, sha256: None, sha384: None, sha512: None };
+        for (place, policy) in self.policies.iter().enumerate() {
+            let Some(entry) = deciding(policy, effective, steps) else { continue };
+            if !allows_inline(policy, entry, what, &mut digests, steps) {
+                verdict.add(place, policy, effective, sample_for(entry, source));
+            }
+        }
+        verdict
+    }
+
+    /// Whether the policies let `source` be compiled as code, as `eval()`, `new Function()` and a timer with a text do (§4.4.1). Trusted
+    /// types are not asked about.
+    pub fn check_eval(&self, source: &str) -> Verdict {
+        let mut verdict = Verdict::allowed();
+        for (place, policy) in self.policies.iter().enumerate() {
+            let Some(entry) = deciding(policy, "script-src", &mut Steps::new()) else { continue };
+            if !entry.facts.unsafe_eval {
+                verdict.add(place, policy, "script-src", sample_for(entry, source));
+            }
+        }
+        verdict
+    }
+
+    /// Whether the policies let WebAssembly be compiled (§4.5.1).
+    pub fn check_wasm(&self) -> Verdict {
+        let mut verdict = Verdict::allowed();
+        for (place, policy) in self.policies.iter().enumerate() {
+            let Some(entry) = deciding(policy, "script-src", &mut Steps::new()) else { continue };
+            if !entry.facts.unsafe_eval && !entry.facts.wasm_unsafe_eval {
+                verdict.add(place, policy, "script-src", String::new());
+            }
+        }
+        verdict
+    }
+
+    /// Whether the policies let `base` be the address of the document's `base` element (§6.3.1.1).
+    ///
+    /// It stops at the first policy that blocks. So the violations are those of the report-only policies before that one, and then its
+    /// own as the last; what later policies would say is not told.
+    pub fn check_base(&self, base: &Url) -> Verdict {
+        let steps = &mut Steps::new();
+        let mut verdict = Verdict::allowed();
+        let mut target: Option<Target<'_>> = None;
+        for (place, policy) in self.policies.iter().enumerate() {
+            let Some(entry) = policy.entry("base-uri", steps) else { continue };
+            if target.is_none() {
+                target = Some(Target::new(base, self.self_origin.as_ref(), false, steps));
+            }
+            if let Some(target) = &target {
+                if !target.matches(policy, entry, steps) {
+                    verdict.add(place, policy, "base-uri", String::new());
+                    if verdict.is_blocked {
+                        return verdict;
+                    }
+                }
+            }
+        }
+        verdict
+    }
+
+    /// Whether the policies let a form be sent to the request's address (§6.4.1). Its destination does not matter. Ask again after each
+    /// redirect.
+    ///
+    /// If the form goes to a `javascript:` address, ask [`check_inline`](Csp::check_inline) too. Any other navigation asks nothing of
+    /// the page's policies but, for a `javascript:` address, that.
+    pub fn check_form(&self, request: &Request<'_>) -> Verdict {
+        let steps = &mut Steps::new();
+        let mut verdict = Verdict::allowed();
+        let mut target: Option<Target<'_>> = None;
+        for (place, policy) in self.policies.iter().enumerate() {
+            let Some(entry) = policy.entry("form-action", steps) else { continue };
+            if target.is_none() {
+                target = Some(Target::new(request.url, self.self_origin.as_ref(), request.is_redirected, steps));
+            }
+            if let Some(target) = &target {
+                if !target.matches(policy, entry, steps) {
+                    verdict.add(place, policy, "form-action", String::new());
+                }
+            }
+        }
+        verdict
+    }
+
+    /// Whether these policies, which came with a document, let it be shown in a frame (§6.4.2). `ancestors` are the origins of all
+    /// documents around the frame, in any order, and `None` for an opaque one, which nothing matches, not even `*`. Without ancestors
+    /// it is allowed.
+    ///
+    /// Do not ask for a document from an `about:`, `blob:` or `data:` address, whose policies are another document's. If
+    /// [`enforces("frame-ancestors")`](Csp::enforces) is true, a program that heeds `X-Frame-Options` lets that header go.
+    pub fn check_ancestors(&self, ancestors: &[Option<Origin>]) -> Verdict {
+        let steps = &mut Steps::new();
+        let mut verdict = Verdict::allowed();
+        if !self.has("frame-ancestors", steps) {
+            return verdict;
+        }
+        let urls = if ancestors.len() > MAX_ANCESTORS { vec![None] } else { addresses(ancestors) };
+        let mut targets: Vec<Option<Target<'_>>> = Vec::new();
+        for url in urls.iter() {
+            targets.push(match url {
+                Some(url) => Some(Target::new(url, self.self_origin.as_ref(), false, steps)),
+                None => None,
+            });
+        }
+        for (place, policy) in self.policies.iter().enumerate() {
+            let Some(entry) = policy.entry("frame-ancestors", steps) else { continue };
+            for target in targets.iter() {
+                let is_match = match target {
+                    Some(target) => target.matches(policy, entry, steps),
+                    None => false,
+                };
+                if !is_match {
+                    verdict.add(place, policy, "frame-ancestors", String::new());
+                    break;
+                }
+            }
+        }
+        verdict
+    }
+
+    fn has(&self, name: &str, steps: &mut Steps) -> bool {
+        for policy in self.policies.iter() {
+            if policy.entry(name, steps).is_some() {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// The address of each origin, with `/` as its path.
+fn addresses(origins: &[Option<Origin>]) -> Vec<Option<Url>> {
+    let mut out: Vec<Option<Url>> = Vec::new();
+    for origin in origins {
+        out.push(match origin {
+            Some(origin) => Url::parse(&origin.to_string()).ok(),
+            None => None,
+        });
+    }
+    out
+}
+
+/// Whether the directive allows something inline (§6.7.3.3).
+fn allows_inline(policy: &Policy, entry: &Entry, what: Inline<'_>, digests: &mut Digests<'_>, steps: &mut Steps) -> bool {
+    let facts = entry.facts;
+    let overrides = entry.has_nonce() || entry.has_hash() || (what.is_script() && facts.strict_dynamic);
+    if facts.unsafe_inline && !overrides {
+        return true;
+    }
+    if policy.has_nonce(entry, what.nonce(), steps) {
+        return true;
+    }
+    match what {
+        Inline::Script { parser_inserted, .. } => (facts.strict_dynamic && !parser_inserted) || digests.is_in(policy, entry, steps),
+        Inline::Style { .. } => digests.is_in(policy, entry, steps),
+        _ => facts.unsafe_hashes && digests.is_in(policy, entry, steps),
+    }
+}
+
+fn sample_for(entry: &Entry, source: &str) -> String {
+    if entry.facts.report_sample { sample(source) } else { String::new() }
+}

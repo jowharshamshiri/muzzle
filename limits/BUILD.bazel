@@ -1,0 +1,13 @@
+# Copyright 2026 The muzzle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "limits",
+    deps = [
+        "@muzzle//:muzzle",
+        "@slither//:slither",
+        "@rattle//library/std",
+    ],
+)

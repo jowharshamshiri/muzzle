@@ -1,0 +1,206 @@
+// Copyright 2026 The muzzle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Whether a URL matches a source list (§6.7.2.5 to §6.7.2.10).
+
+use crate::policy::{Entry, Policy};
+use crate::source::{self, HostSource, Source};
+use crate::steps::Steps;
+use slither::{Host, Origin, Url, default_port};
+
+/// A URL, and what is the same for all sources that it is compared with.
+#[derive(Drop)]
+pub(crate) struct Target<'u> {
+    url: &'u Url,
+    /// Whether `'self'` matches it.
+    is_self: bool,
+    /// Whether `*` does.
+    is_any: bool,
+    /// Whether a host without a scheme can.
+    fits_own_scheme: bool,
+    /// Whether paths count: not after a redirect.
+    has_path: bool,
+}
+
+impl<'u> Target<'u> {
+    pub(crate) fn new(url: &'u Url, self_origin: Option<&Origin>, is_redirected: bool, steps: &mut Steps) -> Target<'u> {
+        if let Some(Host::Domain(domain)) = url.host() {
+            steps.add(domain.len());
+        }
+        let scheme = url.scheme();
+        let is_http = scheme == "http" || scheme == "https";
+        let (is_own_scheme, fits_own_scheme) = match self_origin {
+            Some(origin) => (origin.scheme() == scheme, schemes_match(origin.scheme().as_bytes(), scheme.as_bytes())),
+            None => (false, false),
+        };
+        Target {
+            url,
+            is_self: is_self(url, self_origin),
+            is_any: is_http || is_own_scheme,
+            fits_own_scheme,
+            has_path: !is_redirected,
+        }
+    }
+
+    /// Whether the value of a directive matches it (§6.7.2.5).
+    pub(crate) fn matches(&self, policy: &Policy, entry: &Entry, steps: &mut Steps) -> bool {
+        for span in policy.words(entry) {
+            let word = policy.word(*span).as_bytes();
+            steps.add(word.len().saturating_add(1));
+            let is_match = match source::read(word) {
+                Source::Star => self.is_any,
+                Source::SelfOrigin => self.is_self,
+                Source::Scheme(scheme) => schemes_match(scheme, self.url.scheme().as_bytes()),
+                Source::Host(host) => self.is_at(&host, steps),
+                _ => false,
+            };
+            if is_match {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_at(&self, source: &HostSource<'_>, steps: &mut Steps) -> bool {
+        let fits_scheme = match source.scheme {
+            Some(scheme) => schemes_match(scheme, self.url.scheme().as_bytes()),
+            None => self.fits_own_scheme,
+        };
+        if !fits_scheme {
+            return false;
+        }
+        // Addresses match no source, not even `*` as a host.
+        let Some(Host::Domain(domain)) = self.url.host() else { return false };
+        hosts_match(source.host, domain.as_bytes())
+            && ports_match(source.port, self.url)
+            && (!self.has_path || paths_match(source.path, self.url.path().as_bytes(), steps))
+    }
+}
+
+/// Whether `'self'` matches (§6.7.2.6, step 4).
+fn is_self(url: &Url, self_origin: Option<&Origin>) -> bool {
+    let scheme = url.scheme();
+    let Some(ours) = self_origin else { return false };
+    if scheme == "blob" {
+        return false;
+    }
+    if let Some(theirs) = url.origin() {
+        if *ours == theirs {
+            return true;
+        }
+    }
+    // The same place by a safer way, or a WebSocket to it.
+    let is_as_safe = scheme == "https" || scheme == "wss" || (ours.scheme() == "http" && (scheme == "http" || scheme == "ws"));
+    is_as_safe && url.host() == Some(ours.host()) && url.port() == ours.port()
+}
+
+/// `scheme-part` matching (§6.7.2.7).
+fn schemes_match(source: &[u8], scheme: &[u8]) -> bool {
+    let is = |name: &[u8]| -> bool { scheme.eq_ignore_ascii_case(name) };
+    if source.eq_ignore_ascii_case(scheme) {
+        return true;
+    }
+    if source.eq_ignore_ascii_case(b"http") {
+        return is(b"https");
+    }
+    if source.eq_ignore_ascii_case(b"ws") {
+        return is(b"wss") || is(b"http") || is(b"https");
+    }
+    source.eq_ignore_ascii_case(b"wss") && is(b"https")
+}
+
+/// `host-part` matching (§6.7.2.8) with a domain.
+fn hosts_match(source: &[u8], domain: &[u8]) -> bool {
+    if source == b"*" {
+        return true;
+    }
+    if source.starts_with(b"*.") {
+        // The end of the domain, with the dot.
+        let Some(ending) = source.get(1..) else { return false };
+        let Some(from) = domain.len().checked_sub(ending.len()) else { return false };
+        return match domain.get(from..) {
+            Some(end) => end.eq_ignore_ascii_case(ending),
+            None => false,
+        };
+    }
+    source.eq_ignore_ascii_case(domain)
+}
+
+/// `port-part` matching (§6.7.2.9).
+fn ports_match(source: Option<&[u8]>, url: &Url) -> bool {
+    let Some(digits) = source else { return url.port().is_none() };
+    if digits == b"*" {
+        return true;
+    }
+    let mut number: u32 = 0;
+    for &byte in digits {
+        // Past every port it stays past them.
+        if number <= 65535 {
+            number = number * 10 + byte.saturating_sub(b'0') as u32;
+        }
+    }
+    let port = match url.port() {
+        Some(port) => Some(port),
+        None => default_port(url.scheme()),
+    };
+    port.map(|port| port as u32) == Some(number)
+}
+
+/// `path-part` matching (§6.7.2.10).
+///
+/// The standard splits both at each `/`, decodes the pieces and compares them. This reads both side by side to the same end, and never
+/// further than the source goes. A `/` that is written `%2F` is part of a piece, so it is not the `/` between two.
+pub(crate) fn paths_match(source: &[u8], path: &[u8], steps: &mut Steps) -> bool {
+    if source.len() == 0 || (source == b"/" && path.len() == 0) {
+        return true;
+    }
+    let (mut at, mut other) = (0, 0);
+    while at < source.len() {
+        if other >= path.len() {
+            return false;
+        }
+        let (ours, our_width) = unit(source, at);
+        let (theirs, their_width) = unit(path, other);
+        steps.add(our_width);
+        if ours != theirs {
+            return false;
+        }
+        at += our_width;
+        other += their_width;
+    }
+    // A source that ends in `/` is the beginning of what it matches; any other is all of it.
+    source.ends_with(b"/") || other == path.len()
+}
+
+/// One character of a path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Separator,
+    Byte(u8),
+}
+
+/// The character at `at`, percent-decoded, and how many bytes it takes.
+fn unit(text: &[u8], at: usize) -> (Unit, usize)
+    requires { at < length text.now }
+    ensures { (1 ≤ result.1) × (at + result.1 ≤ length text.now) }
+{
+    let byte = text[at];
+    if byte == b'/' {
+        return (Unit::Separator, 1);
+    }
+    if byte == b'%' && text.len() - at > 2 {
+        if let (Some(high), Some(low)) = (hex(text[at + 1]), hex(text[at + 2])) {
+            return (Unit::Byte(high.wrapping_mul(16).wrapping_add(low)), 3);
+        }
+    }
+    (Unit::Byte(byte), 1)
+}
+
+fn hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
