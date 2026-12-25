@@ -231,7 +231,7 @@ fn has_all(policy: &Policy, entry: &Entry, hashes: &[Hash], steps: &mut Steps) -
 }
 
 impl Csp {
-    /// No policies yet. `self_origin` is the origin of the document's address, or of the document that a `about:`, `blob:` or `data:`
+    /// No policies yet. `self_origin` is the origin of the document's address, or of the document that an `about:`, `blob:` or `data:`
     /// one has its policies from. `None` is an opaque origin, which `'self'` never matches.
     pub fn new(self_origin: Option<Origin>) -> Csp {
         Csp { policies: Vec::new(), self_origin }
@@ -422,8 +422,9 @@ impl Csp {
     /// Whether the policies let a form be sent to the request's address (§6.4.1). Its destination does not matter. Ask again after each
     /// redirect.
     ///
-    /// If the form goes to a `javascript:` address, ask [`check_inline`](Csp::check_inline) too. Any other navigation asks nothing of
-    /// the page's policies but, for a `javascript:` address, that.
+    /// If it is allowed, and the form goes to a `javascript:` address, ask [`check_inline`](Csp::check_inline) next; if it is not, do not,
+    /// or a report-only policy or a blocked form is told of twice. Any other navigation asks nothing of the page's policies but, for a
+    /// `javascript:` address, [`check_inline`](Csp::check_inline).
     pub fn check_form(&self, request: &Request<'_>) -> Verdict {
         let steps = &mut Steps::new();
         let mut verdict = Verdict::allowed();

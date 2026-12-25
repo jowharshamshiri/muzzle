@@ -226,17 +226,29 @@ fn is_host_part(text: &[u8]) -> bool {
     in_label
 }
 
-/// Whether `text` has only what a path may have (RFC 3986 §3.3) without `;` and `,`. Unlike the grammar it takes a path that begins
-/// with `//`, and a `%` without two digits after it.
+/// Whether `text` is empty or a path-part: a `/`, and no second one right after it, and then only what a path may have (RFC 3986 §3.3)
+/// without `;` and `,`, with two digits after each `%`.
 fn is_path_part(text: &[u8]) -> bool {
-    for &byte in text {
+    if text.starts_with(b"//") {
+        return false;
+    }
+    for i in 0..text.len() {
+        let byte = text[i];
         let is_mark = matches!(
             byte,
-            b'/' | b'-' | b'.' | b'_' | b'~' | b'%' | b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b'=' | b':' | b'@'
+            b'/' | b'-' | b'.' | b'_' | b'~' | b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b'=' | b':' | b'@'
         );
-        if !is_mark && !byte.is_ascii_alphanumeric() {
+        if !is_mark && !byte.is_ascii_alphanumeric() && !is_escape(&text[i..]) {
             return false;
         }
     }
     true
+}
+
+/// Whether `text` begins with a `%` and two hexadecimal digits.
+fn is_escape(text: &[u8]) -> bool {
+    match text.get(..3) {
+        Some([b'%', high, low]) => high.is_ascii_hexdigit() && low.is_ascii_hexdigit(),
+        _ => false,
+    }
 }

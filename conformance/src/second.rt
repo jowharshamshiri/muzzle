@@ -80,7 +80,15 @@ fn host_source(text: &str) -> Option<(Option<&str>, &str, Option<&str>, &str)> {
     let labels = labels.strip_suffix('.').unwrap_or(labels);
     let is_host = host == "*" || labels.split('.').all(|it| !it.is_empty() && it.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
     let is_port = port.is_none_or(|it| it == "*" || (!it.is_empty() && it.chars().all(|c| c.is_ascii_digit())));
-    let is_path = path.chars().all(|c| c.is_ascii_alphanumeric() || "/-._~%!$&'()*+=:@".contains(c));
+    let is_hex = |it: Option<char>| it.is_some_and(|c| c.is_ascii_hexdigit());
+    let is_segment = |segment: &str| {
+        let mut pieces = segment.split('%');
+        let plain = |it: &str| it.chars().all(|c| c.is_ascii_alphanumeric() || "-._~!$&'()*+=:@".contains(c));
+        // Each piece but the first follows a percent sign.
+        plain(pieces.next().unwrap()) && pieces.all(|it| plain(it) && is_hex(it.chars().next()) && is_hex(it.chars().nth(1)))
+    };
+    let segments: Vec<&str> = path.split('/').collect();
+    let is_path = segments.iter().all(|it| is_segment(it)) && !(segments.len() > 2 && segments[1].is_empty());
     if is_host && is_port && is_path { Some((scheme, host, port, path)) } else { None }
 }
 
@@ -152,7 +160,8 @@ pub fn agrees() -> bool {
     let count = 400_000;
     for _ in 0..count {
         let page = if random.below(12) == 0 { None } else { Url::parse(&address(&mut random)).ok().and_then(|it| it.origin()) };
-        let Ok(url) = Url::parse(&address(&mut random)) else { continue };
+        let text = address(&mut random);
+        let url = Url::parse(&text).unwrap_or_else(|_| panic!("no URL, so no question: {text}"));
         let list: Vec<String> = (0..random.below(4)).map(|_| expression(&mut random)).collect();
         let is_redirected = random.below(4) == 0;
         let mut csp = Csp::new(page.clone());

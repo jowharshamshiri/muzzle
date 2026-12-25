@@ -168,7 +168,7 @@ fn an_enforced_directive_is_found_by_name() {
 #[test]
 fn what_nobody_checks_and_what_means_nothing_is_told() {
     let csp = enforced(
-        "script-src 'slef' 'self' https://a.test/?q a_b 'strict-dynamic' 'report-sha256' 'none' 'nonce-' 'nonce-a' 'sha256-?' 'sha1-ab' x..y;\
+        "script-src 'slef' 'self' https://a.test/?q https://a.test//x a_b 'strict-dynamic' 'report-sha256' 'none' 'nonce-' 'nonce-a' 'sha256-?' 'sha1-ab' x..y;\
          sandbox 'slef'; frame-ancestors 'nonce-a' 'self' *; img-src 'none'; report-to x",
     );
     let policy = policy_of(&csp, 0);
@@ -178,7 +178,7 @@ fn what_nobody_checks_and_what_means_nothing_is_told() {
             None => String::from("no such directive"),
         }
     };
-    assert!(ignored("script-src") == "'slef' https://a.test/?q a_b 'none' 'nonce-' 'sha256-?' 'sha1-ab' x..y");
+    assert!(ignored("script-src") == "'slef' https://a.test/?q https://a.test//x a_b 'none' 'nonce-' 'sha256-?' 'sha1-ab' x..y");
     assert!(ignored("frame-ancestors") == "'nonce-a'");
     assert!(ignored("sandbox") == "" && ignored("img-src") == "");
     for directive in policy.directives() {
@@ -285,7 +285,11 @@ fn paths_match_by_pieces() {
     check_all("https://example.com/", &[
         ("https://cdn.test/js/", "https://cdn.test/js/app.js", true), ("https://cdn.test/js/", "https://cdn.test/css/a.css", false),
         ("cdn.test/js", "https://cdn.test/js?q#f", true), ("cdn.test/js?q", "https://cdn.test/js?q", false),
-        ("cdn.test/a:b", "https://cdn.test/a:b", true), ("cdn.test:443/a:b", "https://cdn.test/a:b", true),
+        ("cdn.test/a:b", "https://cdn.test/a:b", true),
+        // What is no path by the grammar matches nothing, though an address can have it.
+        ("cdn.test//a", "https://cdn.test//a", false), ("cdn.test//", "https://cdn.test//", false), ("cdn.test/a//b", "https://cdn.test/a//b", true),
+        ("cdn.test/a%", "https://cdn.test/a%", false), ("cdn.test/a%4", "https://cdn.test/a%4", false), ("cdn.test/%zz", "https://cdn.test/%zz", false),
+        ("cdn.test/%4z", "https://cdn.test/%4z", false), ("cdn.test/a%25", "https://cdn.test/a%", true), ("cdn.test/%4A", "https://cdn.test/J", true), ("cdn.test:443/a:b", "https://cdn.test/a:b", true),
     ]);
 }
 
@@ -518,7 +522,7 @@ fn hashes_are_of_the_text() {
         let source = "p { content: '\u{e9}\u{1f600}' }";
         let hash = Hash::of(algorithm, source.as_bytes()).to_string();
         assert!(!refuses(&format!("style-src '{}'", hash), Inline::Style { nonce: None }, source), "{}", hash);
-let Some((name, digest)) = hash.split_once('-') else { panic!("no hash: {}", hash) };
+        let Some((name, digest)) = hash.split_once('-') else { panic!("no hash: {}", hash) };
         let shouted = format!("style-src '{}-{}'", name.to_ascii_uppercase(), digest);
         assert!(!refuses(&shouted, Inline::Style { nonce: None }, source), "{}", shouted);
         // Without its padding, or with another algorithm's name, it is another.

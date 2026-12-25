@@ -102,7 +102,7 @@ pub enum Disposition { Enforce, Report }
 | Text is compiled as code; WebAssembly is | `check_eval`; `check_wasm` |
 | A `base` element | `check_base`, which stops at the first policy that blocks, for an address that is neither `data:` nor `javascript:`, which no base may be |
 | A form is sent | `check_form`, again after each redirect |
-| A `javascript:` address is followed, by a form too | `check_inline` with `JavascriptUrl` and the whole address |
+| A `javascript:` address is followed | `check_inline` with `JavascriptUrl` and the whole address. If a form goes there, only if `check_form` allowed it, or one form is told of twice |
 
 - **An answer** says whether an enforced policy blocks, and which policies say no: by their place in `policies()`, which stays the same
   whatever is added later, in a clone too. Each says no once at most.
@@ -125,7 +125,7 @@ pub enum Disposition { Enforce, Report }
 | `sandbox`, `report-uri`, `report-to`, `upgrade-insecure-requests`, `block-all-mixed-content`, `require-trusted-types-for`, `trusted-types`, `webrtc`, and any other | Kept, and the program's to heed: `is_checked()` is false. **A `sandbox` that nobody applies is a hole.** `enforces(name)` finds one |
 
 - **A word that is no source expression** matches nothing, and `ignored()` lists it: `'slef'`, `https://a.example/?q`, a `'none'` beside
-  others. It does not list what is right and without effect, such as a host beside `'strict-dynamic'` or `'report-sha256'`. Nor can it see
+  others, or a path that begins with `//` or has a `%` without two digits after it. It does not list what is right and without effect, such as a host beside `'strict-dynamic'` or `'report-sha256'`. Nor can it see
   a forgotten quote: `self` is a host.
 - **A directive that is not ASCII** is dropped, and so is a second one of the same name. A policy in a `meta` element loses `report-uri`,
   `frame-ancestors` and `sandbox`. All of this is the standard's.
@@ -165,12 +165,11 @@ toolchain's proof report states. A program built with proofs off has only the te
 ## Standard
 
 Content Security Policy Level 3 at [`a204fd8e`](https://github.com/w3c/webappsec-csp/tree/a204fd8e7dbc8455d5efa43bbffde063aff04e4a). muzzle
-differs from its text, or chooses where it does not say, in five things:
+differs from its text, or chooses where it does not say, in four things:
 
 | | The text | muzzle |
 |---|---|---|
 | XSLT style sheets | Pass `script-src`, as they are not "script-like" | Are scripts to it. Fetch warns of this gap, and web-platform-tests want them blocked |
-| Paths in a source | May not begin with `//`, or have a `%` without two digits: such a source matches nothing | Are taken as they are written |
 | `javascript:` addresses | No sample in a report | A sample like any inline script, as web-platform-tests want |
 | A frame around it with an opaque origin | Reads `null` as an address, and does not say what follows | Matches nothing, not even `*` |
 | Prefetch | Compares with an answer that its matching never gives, so nothing would be allowed | Not offered: `Other` is not right for one |
@@ -181,7 +180,7 @@ And a host never matches an IP address, not even `https://*`: only `*` and `http
 ## What it does not do
 
 It sends no reports and writes no JSON for them. It does not read `X-Frame-Options`, apply `sandbox`, upgrade addresses, look at trusted
-types, report the hashes that `'report-sha256'` asks for, or compare two policies, as an embedder's `csp` attribute needs.
+types, know prefetch (above) or `webrtc`, report the hashes that `'report-sha256'` asks for, or compare two policies, as an embedder's `csp` attribute needs.
 
 ## Licence
 

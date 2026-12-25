@@ -88,6 +88,14 @@ mutant host-scheme hosts_match_whole_or_by_their_end source.rt "            if !
             }" ""
 mutant port-digits ports_match_by_number source.rt "if port != b\"*\" && !is_digits(port) {" "if false {"
 mutant path-query paths_match_by_pieces source.rt "b'/' | b'-' | b'.'" "b'?' | b'/' | b'-' | b'.'"
+mutant path-two-slashes paths_match_by_pieces source.rt "if text.starts_with(b\"//\") {" "if false {"
+mutant path-first-digit paths_match_by_pieces source.rt "high.is_ascii_hexdigit() && low.is_ascii_hexdigit()" "low.is_ascii_hexdigit()"
+mutant path-second-digit paths_match_by_pieces source.rt " && low.is_ascii_hexdigit()" ""
+mutant path-short-percent paths_match_by_pieces source.rt "        _ => false,
+    }
+}" "        _ => text.starts_with(b\"%\"),
+    }
+}"
 mutant base64-letters a_nonce_allows_scripts_and_styles_from_anywhere source.rt "if padding == 0 && (byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_'))" "if padding == 0"
 mutant base64-padding a_nonce_allows_scripts_and_styles_from_anywhere source.rt "if !has_digit || padding >= 2 {" "if padding >= 200 {"
 mutant base64-end a_nonce_allows_scripts_and_styles_from_anywhere source.rt "if padding == 0 && (" "if (true) && ("
