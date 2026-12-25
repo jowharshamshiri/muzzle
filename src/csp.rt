@@ -218,10 +218,7 @@ fn distinct_hashes(integrity: &str) -> Vec<Hash> {
 
 /// Whether there are `hashes`, no two the same, and the directive has each of them (§6.7.2.3).
 fn has_all(policy: &Policy, entry: &Entry, hashes: &[Hash], steps: &mut Steps) -> bool {
-    // A directive with fewer lacks one, so it is not looked for: a long list would cost its length for each policy.
-    if hashes.len() > entry.hash_count() {
-        return false;
-    }
+    // It ends at the first that is not there, so it looks for no more than the directive has, and one.
     for hash in hashes {
         if !policy.has_hash(entry, hash.algorithm(), hash.value(), true, steps) {
             return false;

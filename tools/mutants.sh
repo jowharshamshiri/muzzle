@@ -54,9 +54,9 @@ mutant lowercase-names a_policy_is_read_into_directives policy.rt "let name = na
 mutant ascii-only a_directive_that_is_not_ascii_is_dropped policy.rt "if !part.is_ascii() {" "if false {"
 mutant duplicates the_first_of_two_directives_counts policy.rt "if last != Some(name.as_str()) {" "if true {"
 mutant last-duplicate the_first_of_two_directives_counts policy.rt "names.push((name, parts.len()));" "names.push((name, usize::MAX - parts.len()));"
-mutant by-name names_are_found_among_many policy.rt "        names.sort_unstable();" ""
+mutant by-name the_first_of_two_directives_counts policy.rt "        names.sort_unstable();" ""
 mutant meta-drops a_header_has_policies_between_commas_and_a_meta_element_has_one policy.rt "if is_from_header || !is_for_headers(&name) {" "if true {"
-mutant header-drops a_header_has_policies_between_commas_and_a_meta_element_has_one policy.rt "if is_from_header || !is_for_headers(&name) {" "if !is_for_headers(&name) {"
+mutant header-drops a_frame_needs_all_its_ancestors_allowed policy.rt "if is_from_header || !is_for_headers(&name) {" "if !is_for_headers(&name) {"
 mutant meta-report-uri a_header_has_policies_between_commas_and_a_meta_element_has_one policy.rt "name == \"report-uri\" || name" "name"
 mutant meta-commas a_header_has_policies_between_commas_and_a_meta_element_has_one csp.rt "self.add(Policy::read(content.as_bytes(), Disposition::Enforce, false));" "for one in content.as_bytes().split(|&byte| byte == b',') { self.add(Policy::read(one, Disposition::Enforce, false)); }"
 mutant empty-policies a_header_has_policies_between_commas_and_a_meta_element_has_one csp.rt "if !policy.is_empty() {" "if true {"
@@ -70,7 +70,7 @@ mutant ignored-unchecked what_nobody_checks_and_what_means_nothing_is_told polic
 
 # Source expressions.
 mutant star-word a_star_matches_http_and_the_scheme_of_the_page source.rt "if word == b\"*\" {" "if word.starts_with(b\"*\") && word.ends_with(b\"*\") {"
-mutant scheme-letter schemes_match_themselves_and_safer_ones source.rt "    if !first.is_ascii_alphabetic() {
+mutant scheme-letter what_nobody_checks_and_what_means_nothing_is_told source.rt "    if !first.is_ascii_alphabetic() {
         return false;
     }" ""
 mutant host-dots hosts_match_whole_or_by_their_end source.rt "    let labels = labels.strip_suffix(b\".\").unwrap_or(labels);
@@ -83,11 +83,11 @@ mutant host-empty-label hosts_match_whole_or_by_their_end source.rt "           
             }
             in_label = false;" "            in_label = false;"
 mutant host-letters what_nobody_checks_and_what_means_nothing_is_told source.rt "|| byte == b'-' {" "|| byte == b'-' || byte == b'_' {"
-mutant host-scheme hosts_match_whole_or_by_their_end source.rt "            if !is_scheme(before) {
+mutant host-scheme what_nobody_checks_and_what_means_nothing_is_told source.rt "            if !is_scheme(before) {
                 return None;
             }" ""
-mutant port-digits ports_match_by_number source.rt "if port != b\"*\" && !is_digits(port) {" "if false {"
-mutant path-query paths_match_by_pieces source.rt "b'/' | b'-' | b'.'" "b'?' | b'/' | b'-' | b'.'"
+mutant port-digits what_nobody_checks_and_what_means_nothing_is_told source.rt "if port != b\"*\" && !is_digits(port) {" "if false {"
+mutant path-query what_nobody_checks_and_what_means_nothing_is_told source.rt "b'/' | b'-' | b'.'" "b'?' | b'/' | b'-' | b'.'"
 mutant path-two-slashes paths_match_by_pieces source.rt "if text.starts_with(b\"//\") {" "if false {"
 mutant path-first-digit paths_match_by_pieces source.rt "high.is_ascii_hexdigit() && low.is_ascii_hexdigit()" "low.is_ascii_hexdigit()"
 mutant path-second-digit paths_match_by_pieces source.rt " && low.is_ascii_hexdigit()" ""
@@ -126,7 +126,7 @@ mutant host-case hosts_match_whole_or_by_their_end matching.rt "    source.eq_ig
 "
 mutant host-end-case hosts_match_whole_or_by_their_end matching.rt "end.eq_ignore_ascii_case(ending)" "end == ending"
 mutant port-none ports_match_by_number matching.rt "return url.port().is_none()" "return true"
-mutant port-wraps ports_match_by_number matching.rt "port.map(|port| port as u32) == Some(number)" "port == Some(number as u16)"
+mutant port-wraps ports_match_by_number matching.rt "port.map(|port| port as u32) == Some(number)" "port.map(|port| port as u32) == Some(number % 65536)"
 mutant port-default ports_match_by_number matching.rt "None => default_port(url.scheme())," "None => None,"
 mutant port-star ports_match_by_number matching.rt "if digits == b\"*\" {" "if false {"
 mutant path-exact paths_match_by_pieces matching.rt "source.ends_with(b\"/\") || other == path.len()" "true"
@@ -152,12 +152,15 @@ mutant worker-child each_destination_has_its_directive csp.rt "&[\"worker-src\",
 mutant frame-child each_destination_has_its_directive csp.rt "&[\"frame-src\", \"child-src\", \"default-src\"]" "&[\"frame-src\", \"default-src\"]"
 mutant order-elem each_destination_has_its_directive csp.rt "&[\"script-src-elem\", \"script-src\", \"default-src\"]" "&[\"script-src\", \"script-src-elem\", \"default-src\"]"
 mutant no-default each_destination_has_its_directive csp.rt "&[\"img-src\", \"default-src\"]" "&[\"img-src\"]"
-mutant json each_destination_has_its_directive csp.rt "Destination::Json | Destination::Text" "Destination::Report | Destination::Text"
-mutant xslt strict_dynamic_trusts_what_scripts_insert csp.rt "Destination::Script | Destination::Xslt" "Destination::Script"
+mutant json each_destination_has_its_directive csp.rt "        Destination::Json | Destination::Text | Destination::WebIdentity | Destination::Other => \"connect-src\",
+        Destination::Report => return None," "        Destination::Text | Destination::WebIdentity | Destination::Other => \"connect-src\",
+        Destination::Report | Destination::Json => return None,"
+mutant xslt strict_dynamic_trusts_what_scripts_insert csp.rt "        Destination::Script | Destination::Xslt |" "        Destination::Xslt => return None,
+        Destination::Script |"
 mutant nonce-anywhere a_nonce_allows_scripts_and_styles_from_anywhere csp.rt "if rules != Rules::Address && policy.has_nonce" "if policy.has_nonce"
 mutant nonce-style a_nonce_allows_scripts_and_styles_from_anywhere csp.rt "if rules != Rules::Address && policy.has_nonce" "if rules == Rules::Script && policy.has_nonce"
 mutant rules-default a_nonce_allows_scripts_and_styles_from_anywhere csp.rt "let name = if name == \"default-src\" || name == \"child-src\" { effective } else { name };" ""
-mutant empty-nonce a_nonce_allows_scripts_and_styles_from_anywhere source.rt "    has_digit
+mutant empty-nonce what_nobody_checks_and_what_means_nothing_is_told source.rt "    has_digit
 }" "    true
 }"
 mutant integrity-any integrity_allows_a_script_if_all_its_hashes_are_listed csp.rt "        if !policy.has_hash(entry, hash.algorithm(), hash.value(), true, steps) {
@@ -236,7 +239,6 @@ mutant steps-sorted nonces_and_hashes_are_searched_and_not_read_through policy.r
     /// Whether the directive has the hash"
 mutant steps-hash-again a_text_is_hashed_once_for_an_algorithm csp.rt "    if hash.is_none() {" "    if true {"
 mutant steps-hash-always a_page_without_policies_costs_nothing csp.rt "(facts.sha256 && is_listed(" "(is_listed("
-mutant steps-integrity integrity_is_not_read_again_for_each_policy csp.rt "    if hashes.len() > entry.hash_count() {" "    if false {"
 mutant integrity-repeated integrity_is_not_read_again_for_each_policy csp.rt "        if is_new {" "        if true {"
 mutant steps-self a_question_looks_at_each_source_once csp.rt "            if target.is_none() {
                 target = Some(Target::new(url," "            for _ in policy.words(entry) {

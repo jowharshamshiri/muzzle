@@ -168,7 +168,7 @@ fn an_enforced_directive_is_found_by_name() {
 #[test]
 fn what_nobody_checks_and_what_means_nothing_is_told() {
     let csp = enforced(
-        "script-src 'slef' 'self' https://a.test/?q https://a.test//x a_b 'strict-dynamic' 'report-sha256' 'none' 'nonce-' 'nonce-a' 'sha256-?' 'sha1-ab' x..y;\
+        "script-src 'slef' 'self' https://a.test/?q https://a.test//x a_b 'strict-dynamic' 'report-sha256' 'none' 'nonce-' 'nonce-a' 'sha256-?' 'sha1-ab' x..y 1a: 1://a.test a.test:4a *.a.test:;\
          sandbox 'slef'; frame-ancestors 'nonce-a' 'self' *; img-src 'none'; report-to x",
     );
     let policy = policy_of(&csp, 0);
@@ -178,7 +178,7 @@ fn what_nobody_checks_and_what_means_nothing_is_told() {
             None => String::from("no such directive"),
         }
     };
-    assert!(ignored("script-src") == "'slef' https://a.test/?q https://a.test//x a_b 'none' 'nonce-' 'sha256-?' 'sha1-ab' x..y");
+    assert!(ignored("script-src") == "'slef' https://a.test/?q https://a.test//x a_b 'none' 'nonce-' 'sha256-?' 'sha1-ab' x..y 1a: 1://a.test a.test:4a *.a.test:");
     assert!(ignored("frame-ancestors") == "'nonce-a'");
     assert!(ignored("sandbox") == "" && ignored("img-src") == "");
     for directive in policy.directives() {
@@ -289,7 +289,7 @@ fn paths_match_by_pieces() {
         // What is no path by the grammar matches nothing, though an address can have it.
         ("cdn.test//a", "https://cdn.test//a", false), ("cdn.test//", "https://cdn.test//", false), ("cdn.test/a//b", "https://cdn.test/a//b", true),
         ("cdn.test/a%", "https://cdn.test/a%", false), ("cdn.test/a%4", "https://cdn.test/a%4", false), ("cdn.test/%zz", "https://cdn.test/%zz", false),
-        ("cdn.test/%4z", "https://cdn.test/%4z", false), ("cdn.test/a%25", "https://cdn.test/a%", true), ("cdn.test/%4A", "https://cdn.test/J", true), ("cdn.test:443/a:b", "https://cdn.test/a:b", true),
+        ("cdn.test/%4z", "https://cdn.test/%4z", false), ("cdn.test/%z4", "https://cdn.test/%z4", false), ("cdn.test/a%25", "https://cdn.test/a%", true), ("cdn.test/%4A", "https://cdn.test/J", true), ("cdn.test:443/a:b", "https://cdn.test/a:b", true),
     ]);
 }
 
@@ -361,6 +361,7 @@ fn a_nonce_allows_scripts_and_styles_from_anywhere() {
     };
     assert!(nonced("script-src 'nonce-abc='", Destination::Script, "abc="));
     assert!(nonced("script-src 'NONCE-abc' 'nonce-b' 'nonce-a'", Destination::Script, "b"));
+    assert!(nonced("script-src 'NONCE-abc'", Destination::Script, "abc"));
     assert!(!nonced("script-src 'nonce-abc'", Destination::Script, "ABC") && !nonced("script-src 'nonce-abc'", Destination::Script, "ab"));
     assert!(!nonced("script-src 'nonce-abc'", Destination::Script, "") && !nonced("script-src 'nonce-'", Destination::Script, ""));
     // Only letters of base64, and padding at the end.
@@ -518,6 +519,14 @@ fn hashes_are_of_the_text() {
         assert!(!refuses(&unsafe_hashes, Inline::ScriptAttribute, "alert(1)") && !refuses(&unsafe_hashes, Inline::JavascriptUrl, "alert(1)"));
         assert!(refuses(&unsafe_hashes, Inline::ScriptAttribute, "alert(2)"));
     }
+    // Among others that its `_` stands behind as a letter, and before as the `/` that it is.
+    let digest = "jcik6xvyHZ9JIJ46c6su1OqV96NOzDvIIE5M5NdEzI=";
+    let others = "0123456789ABCDEF";
+    let mut policy = format!("script-src 'sha256-_{}'", digest);
+    for other in others.chars() {
+        policy.push_str(&format!(" 'sha256-{}{}'", other, digest));
+    }
+    assert!(!refuses(&policy, SCRIPT, "x11") && refuses(&policy, SCRIPT, "x"));
     for algorithm in [Algorithm::Sha256, Algorithm::Sha384, Algorithm::Sha512] {
         let source = "p { content: '\u{e9}\u{1f600}' }";
         let hash = Hash::of(algorithm, source.as_bytes()).to_string();

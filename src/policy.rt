@@ -108,11 +108,7 @@ impl Entry {
     }
 
     pub(crate) fn has_hash(&self) -> bool {
-        self.hash_count() > 0
-    }
-
-    pub(crate) fn hash_count(&self) -> usize {
-        self.hashes.end.saturating_sub(self.hashes.start)
+        self.hashes.start < self.hashes.end
     }
 }
 
