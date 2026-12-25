@@ -148,7 +148,13 @@ impl Policy {
             last = Some(name.as_str());
         }
         let mut policy = Policy {
-            text: String::new(), entries: Vec::with_capacity(parts.len()), by_name: Vec::with_capacity(parts.len()), words: Vec::new(), nonces: Vec::new(), hashes: Vec::new(), disposition,
+            text: String::new(),
+            entries: Vec::with_capacity(parts.len()),
+            by_name: Vec::with_capacity(parts.len()),
+            words: Vec::new(),
+            nonces: Vec::new(),
+            hashes: Vec::new(),
+            disposition,
             is_from_header,
         };
         // Where each directive went.
