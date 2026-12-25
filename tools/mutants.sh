@@ -113,9 +113,13 @@ mutant self-blob self_is_the_page_s_origin_and_safer_ways_to_it matching.rt "if 
 mutant self-safe self_is_the_page_s_origin_and_safer_ways_to_it matching.rt "|| (ours.scheme() == \"http\" && (" "|| (true && ("
 mutant self-port self_is_the_page_s_origin_and_safer_ways_to_it matching.rt "&& url.port() == ours.port()" ""
 mutant self-host self_is_the_page_s_origin_and_safer_ways_to_it matching.rt "&& url.host() == Some(ours.host())" ""
-mutant own-scheme hosts_match_whole_or_by_their_end matching.rt "None => self.fits_own_scheme," "None => true,"
+mutant own-scheme hosts_match_whole_or_by_their_end matching.rt "            self.fits_own_scheme
+        };" "            true
+        };"
 mutant host-address hosts_match_whole_or_by_their_end matching.rt "let Some(Host::Domain(domain)) = self.url.host() else { return false };" "let Some(host) = self.url.host() else { return false };
         let domain = host.to_string();"
+mutant host-place hosts_match_whole_or_by_their_end policy.rt "scheme.len().saturating_add(3)" "scheme.len().saturating_add(2)"
+mutant scheme-colon schemes_match_themselves_and_safer_ones matching.rt "word.span.end.saturating_sub(1)" "word.span.end"
 mutant host-dot hosts_match_whole_or_by_their_end matching.rt "source.get(1..)" "source.get(2..)"
 mutant host-case hosts_match_whole_or_by_their_end matching.rt "    source.eq_ignore_ascii_case(domain)
 " "    source == domain

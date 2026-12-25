@@ -38,10 +38,7 @@ pub(crate) struct HostSource<'w> {
     pub(crate) scheme: Option<&'w [u8]>,
     /// `*`, `*.example.com` or `example.com`.
     pub(crate) host: &'w [u8],
-    /// `*` or digits.
-    pub(crate) port: Option<&'w [u8]>,
-    /// Empty, or it begins with `/`.
-    pub(crate) path: &'w [u8],
+    // After it there may be a `:` with `*` or digits, and then a path.
 }
 
 /// The keywords of the standard that change no answer here.
@@ -190,7 +187,7 @@ fn host_source(word: &[u8]) -> Option<HostSource<'_>> {
             return None;
         }
     }
-    Some(HostSource { scheme, host, port, path })
+    Some(HostSource { scheme, host })
 }
 
 fn is_digits(text: &[u8]) -> bool {

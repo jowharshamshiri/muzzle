@@ -3,8 +3,8 @@
 
 //! Whether a URL matches a source list (§6.7.2.5 to §6.7.2.10).
 
-use crate::policy::{Entry, Policy};
-use crate::source::{self, HostSource, Source};
+use crate::policy::{Entry, Kind, Policy, Word};
+use crate::source::split_at_first;
 use crate::steps::Steps;
 use slither::{Host, Origin, Url, default_port};
 
@@ -44,15 +44,18 @@ impl<'u> Target<'u> {
 
     /// Whether the value of a directive matches it (§6.7.2.5).
     pub(crate) fn matches(&self, policy: &Policy, entry: &Entry, steps: &mut Steps) -> bool {
-        for span in policy.words(entry) {
-            let word = policy.word(*span).as_bytes();
-            steps.add(word.len().saturating_add(1));
-            let is_match = match source::read(word) {
-                Source::Star => self.is_any,
-                Source::SelfOrigin => self.is_self,
-                Source::Scheme(scheme) => schemes_match(scheme, self.url.scheme().as_bytes()),
-                Source::Host(host) => self.is_at(&host, steps),
-                _ => false,
+        for word in policy.words(entry) {
+            steps.add(1);
+            let is_match = match word.kind {
+                Kind::Other => false,
+                Kind::Star => self.is_any,
+                Kind::SelfOrigin => self.is_self,
+                Kind::Scheme => {
+                    let scheme = policy.bytes(word.span.start, word.span.end.saturating_sub(1));
+                    steps.add(scheme.len());
+                    schemes_match(scheme, self.url.scheme().as_bytes())
+                }
+                Kind::Host => self.is_at(policy, word, steps),
             };
             if is_match {
                 return true;
@@ -61,19 +64,33 @@ impl<'u> Target<'u> {
         false
     }
 
-    fn is_at(&self, source: &HostSource<'_>, steps: &mut Steps) -> bool {
-        let fits_scheme = match source.scheme {
-            Some(scheme) => schemes_match(scheme, self.url.scheme().as_bytes()),
-            None => self.fits_own_scheme,
+    /// Whether the address is where a word with a host says. The host is compared first, since that is where most words differ.
+    fn is_at(&self, policy: &Policy, word: &Word, steps: &mut Steps) -> bool {
+        // Addresses match no source, not even `*` as a host.
+        let Some(Host::Domain(domain)) = self.url.host() else { return false };
+        let host = policy.bytes(word.host.start, word.host.end);
+        steps.add(host.len());
+        if !hosts_match(host, domain.as_bytes()) {
+            return false;
+        }
+        steps.add(word.span.end.saturating_sub(word.span.start));
+        let fits_scheme = if word.host.start > word.span.start {
+            schemes_match(policy.bytes(word.span.start, word.host.start.saturating_sub(3)), self.url.scheme().as_bytes())
+        } else {
+            self.fits_own_scheme
         };
         if !fits_scheme {
             return false;
         }
-        // Addresses match no source, not even `*` as a host.
-        let Some(Host::Domain(domain)) = self.url.host() else { return false };
-        hosts_match(source.host, domain.as_bytes())
-            && ports_match(source.port, self.url)
-            && (!self.has_path || paths_match(source.path, self.url.path().as_bytes(), steps))
+        let rest = policy.bytes(word.host.end, word.span.end);
+        let (port, path) = match split_at_first(rest, b'/') {
+            Some((port, _)) => match rest.split_at_checked(port.len()) {
+                Some(parts) => parts,
+                None => return false,
+            },
+            None => (rest, b"".as_slice()),
+        };
+        ports_match(port.strip_prefix(b":"), self.url) && (!self.has_path || paths_match(path, self.url.path().as_bytes(), steps))
     }
 }
 

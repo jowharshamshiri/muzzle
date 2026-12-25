@@ -35,13 +35,32 @@ pub struct Policy {
     /// The places of `entries`, in the order of their names. No two have one name.
     by_name: Vec<usize>,
     /// The words of all values.
-    words: Vec<Span>,
+    words: Vec<Word>,
     /// The values of all nonces, those of one directive together and in the order of their bytes.
     nonces: Vec<Span>,
     /// All hashes, those of one directive together and in the order of `compare_hashes`.
     hashes: Vec<HashWord>,
     disposition: Disposition,
     is_from_header: bool,
+}
+
+/// A word of a value, and what it is to an address, so that no question reads it again.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Word {
+    pub(crate) span: Span,
+    pub(crate) kind: Kind,
+    /// Where the host is, in a word that has one.
+    pub(crate) host: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Star,
+    SelfOrigin,
+    Scheme,
+    Host,
+    /// It matches no address.
+    Other,
 }
 
 /// A directive.
@@ -196,7 +215,7 @@ impl Policy {
             let start = self.text.len();
             self.text.push_str(word);
             let end = self.text.len();
-            self.words.push(Span { start, end });
+            let (mut kind, mut host) = (Kind::Other, Span { start, end: start });
             match source::read(word.as_bytes()) {
                 // The value ends before the last `'`.
                 Source::Nonce(value) => nonces.push(Span { start: end.saturating_sub(value.len().saturating_add(1)), end: end.saturating_sub(1) }),
@@ -215,8 +234,22 @@ impl Policy {
                 Source::UnsafeHashes => facts.unsafe_hashes = true,
                 Source::StrictDynamic => facts.strict_dynamic = true,
                 Source::ReportSample => facts.report_sample = true,
-                _ => {}
+                Source::Star => kind = Kind::Star,
+                Source::SelfOrigin => kind = Kind::SelfOrigin,
+                Source::Scheme(_) => kind = Kind::Scheme,
+                Source::Host(source) => {
+                    kind = Kind::Host;
+                    // After the scheme there is `://`.
+                    let before = match source.scheme {
+                        Some(scheme) => scheme.len().saturating_add(3),
+                        None => 0,
+                    };
+                    let first = start.saturating_add(before);
+                    host = Span { start: first, end: first.saturating_add(source.host.len()) };
+                }
+                Source::Nothing | Source::OtherKeyword | Source::Unknown => {}
             }
+            self.words.push(Word { span: Span { start, end }, kind, host });
         }
         let text = self.text.as_str();
         nonces.sort_unstable_by(|a, b| cut(text, *a).cmp(cut(text, *b)));
@@ -287,12 +320,13 @@ impl Policy {
     }
 
     /// The words of a directive's value.
-    pub(crate) fn words(&self, entry: &Entry) -> &[Span] {
+    pub(crate) fn words(&self, entry: &Entry) -> &[Word] {
         self.words.get(entry.words.start..entry.words.end).unwrap_or(&[])
     }
 
-    pub(crate) fn word(&self, span: Span) -> &str {
-        cut(&self.text, span)
+    /// The bytes of the text from `start` up to `end`.
+    pub(crate) fn bytes(&self, start: usize, end: usize) -> &[u8] {
+        self.text.as_bytes().get(start..end).unwrap_or(&[])
     }
 
     /// Whether the directive has `'nonce-NONCE'` (§6.7.2.2).
@@ -427,8 +461,8 @@ impl<'p> Directive<'p> {
         let policy = self.policy;
         let words = policy.words(&self.entry);
         let is_for_ancestors = self.name() == "frame-ancestors";
-        for span in words {
-            let word = cut(&policy.text, *span);
+        for word in words {
+            let word = cut(&policy.text, word.span);
             let is_ignored = match source::read(word.as_bytes()) {
                 Source::Unknown => true,
                 Source::Nothing => words.len() > 1,
@@ -463,8 +497,8 @@ impl<'p> Iterator for Values<'p> {
             return None;
         }
         let policy = self.policy;
-        let span = policy.words.get(self.at)?;
+        let word = policy.words.get(self.at)?;
         self.at += 1;
-        Some(cut(&policy.text, *span))
+        Some(cut(&policy.text, word.span))
     }
 }

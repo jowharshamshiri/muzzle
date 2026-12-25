@@ -143,9 +143,8 @@ pub enum Disposition { Enforce, Report }
 There is no other limit: a policy that is cut short would allow more than its author wrote. **So bound the length of what you read.** A page
 that asks for many things under a long list has the whole list compared for each.
 
-Memory, measured on texts of 1 MB: a long list of hosts takes 1.5 times its text, and usual policies of some 130 bytes 7 times. The worst list is of directives with
-names of a few letters, 18 times. Each policy takes some 260 bytes however short it is, so a header of nothing but `a,a,a,` takes 132 times its text: 64 kB of
-it take 8 MB.
+Memory, measured on texts of 1 MB: a long list of hosts takes 2.5 times its text, and usual policies of some 130 bytes 9 times. The worst list is of words of one
+letter, 21 times. Each policy takes some 260 bytes however short it is, so a header of nothing but `a,a,a,` takes 132 times its text: 64 kB of it take 8 MB.
 
 ## What is proved
 
