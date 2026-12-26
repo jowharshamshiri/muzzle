@@ -31,6 +31,8 @@ fn may_load(page: &Url, enforced: &[&[u8]], monitored: &[&[u8]], script: &Url, n
 }
 ```
 
+Addresses are slither's, so your program needs both: `rack add muzzle slither`.
+
 ## Interface
 
 ```rattle
