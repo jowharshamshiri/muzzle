@@ -2,7 +2,7 @@
 
 `run.sh` runs muzzle on the cases below and fails if one gives another answer. Then it compares muzzle with a second matcher, written as the
 standard words it, on 400,000 random policies and addresses, and times 22 hard inputs: it fails if one of 1 MB takes over a second, or much
-more than ten times what 100 kB takes. It needs an installed Rattle toolchain 0.3.58, and `rack lock` run once in the repository.
+more than ten times what 100 kB takes. It needs an installed Rattle toolchain 0.27.376, and `rack lock` run once in the repository.
 
 The cases are from [web-platform-tests](https://github.com/web-platform-tests/wpt) at `6b199f22bf686136202e5c769181b37d5eff4fea`, folder
 `content-security-policy/`, under `wpt/LICENSE.md`. There they are pages for a browser. `wpt/cases.txt` has what each asks of a policy: the policies are

@@ -6,7 +6,7 @@ module(
 )
 
 # tools/bazel.sh says where the toolchain's Rattle is.
-bazel_dep(name = "rattle", version = "0.3.58")
+bazel_dep(name = "rattle", version = "0.27.376")
 
 bazel_dep(name = "can.muzzle", repo_name = "muzzle")
 local_path_override(
@@ -14,4 +14,4 @@ local_path_override(
     path = "..",
 )
 
-bazel_dep(name = "can.slither", version = "0.4.89", repo_name = "slither")
+bazel_dep(name = "can.slither", version = "0.5.93", repo_name = "slither")

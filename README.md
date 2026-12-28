@@ -150,7 +150,7 @@ letter, 21 times. Each policy takes some 260 bytes however short it is, so a hea
 
 ## What is proved
 
-`rack build` checks these claims, with Rattle toolchain 0.3.58.
+`rack build` checks these claims, with Rattle toolchain 0.27.376.
 
 - **Total:** every function ends, does not panic, stays in bounds and does nothing else but allocate, on any input. `Policy`'s
   `Display::fmt` is among them.

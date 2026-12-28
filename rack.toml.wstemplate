@@ -2,11 +2,11 @@ schema = 1
 name = "muzzle"
 kind = "lib"
 version = "{{ project.version }}"
-toolchain = "0.3.58"
+toolchain = "0.27.376"
 description = "Content Security Policy Level 3: read policies from headers and meta elements, and ask what they allow a page to load, run, frame and submit"
 homepage = "https://github.com/jowharshamshiri/muzzle"
 license = "Apache-2.0"
 
 [dependencies]
-slither = "0.4.89"
-tinseal = "0.2.38"
+slither = "0.5.93"
+tinseal = "0.3.43"
